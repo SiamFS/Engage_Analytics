@@ -8,7 +8,8 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from rest_framework import generics, status
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, NotAcceptable
+from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -911,10 +912,19 @@ class UserDeviceView(APIView):
         return Response(devices)
 
 
+class PermissiveContentNegotiation(DefaultContentNegotiation):
+    def select_renderer(self, request, renderers, format_suffix=None):
+        try:
+            return super().select_renderer(request, renderers, format_suffix)
+        except NotAcceptable:
+            return renderers[0], renderers[0].media_type
+
+
 class PingView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
     throttle_classes = []
+    content_negotiation_class = PermissiveContentNegotiation
 
     def get(self, request):
         return Response({"status": "ok"}, status=status.HTTP_200_OK)
@@ -924,6 +934,7 @@ class HealthCheckView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
     throttle_classes = []
+    content_negotiation_class = PermissiveContentNegotiation
 
     def get(self, request):
         from django.db import connection
