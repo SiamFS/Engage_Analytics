@@ -674,3 +674,21 @@ class TestPingAndHealthEndpoints:
         assert 'firebase' in body
         assert 'azure' in body
         assert 'huggingface' in body
+
+    def test_ping_with_browser_accept_header(self, api_client):
+        response = api_client.get(
+            reverse('ping'),
+            HTTP_ACCEPT="text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == {"status": "ok"}
+
+    def test_health_with_browser_accept_header(self, api_client):
+        response = api_client.get(
+            reverse('health-check'),
+            HTTP_ACCEPT="text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
+        assert response.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+        )

@@ -117,7 +117,7 @@ Frontend:
   (django-crontab needs the process alive).
 - Release command: `python manage.py crontab add`.
 - Env: copy `.env.example` -> `.env`; set all 22 vars in Render dashboard.
-- Build command: `pip install -r requirements.txt && python manage.py migrate`
+- Build command: `pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate`
 - Start command: `gunicorn backend.wsgi`
 
 ## Health check
