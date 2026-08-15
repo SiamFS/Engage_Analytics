@@ -21,7 +21,7 @@ from api.services.notification_service import NotificationService
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_EMOTION_MODEL = "mo-thecreator/vit-Facial-Expression-Recognition"
+DEFAULT_EMOTION_MODEL = "trpakov/vit-face-expression"
 MAX_FRAMES = 600
 MAX_BACKOFF = 60
 CANONICAL = {e.lower(): e for e in EMOTION_CLASSES}

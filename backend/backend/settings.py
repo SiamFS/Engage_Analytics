@@ -272,7 +272,7 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 
 # Emotion analysis (Hugging Face serverless inference)
 HF_API_TOKEN = os.getenv('HF_API_TOKEN')
-HF_EMOTION_MODEL = os.getenv('HF_EMOTION_MODEL', 'mo-thecreator/vit-Facial-Expression-Recognition')
+HF_EMOTION_MODEL = os.getenv('HF_EMOTION_MODEL', 'trpakov/vit-face-expression')
 ANALYSIS_FRAME_RATE = int(os.getenv('ANALYSIS_FRAME_RATE', '1'))
 ANALYSIS_MAX_FRAMES = int(os.getenv('ANALYSIS_MAX_FRAMES', '600'))
 

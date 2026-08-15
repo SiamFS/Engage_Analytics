@@ -16,7 +16,7 @@ Hugging Face facial-emotion model and produces per-video + per-viewer analytics.
   `Routes/`, `firebase/`).
 - Emotion model: the backend consumes a pre-trained Hugging Face FER model via
   the serverless `image_classification` API (default
-  `mo-thecreator/vit-Facial-Expression-Recognition`). No training code lives in
+  `trpakov/vit-face-expression`). No training code lives in
   this repo; override `HF_EMOTION_MODEL` only if you deploy your own model.
 
 ## Common commands
@@ -121,8 +121,13 @@ Frontend:
 - Start command: `gunicorn backend.wsgi`
 
 ## Health check
-- `GET /api/health/` reports DB connectivity + Firebase Auth readiness.
-- Used by Render and external ping services to verify the instance is alive.
+- `GET /api/ping/` (and site root `/`) — zero-dependency keep-alive endpoint:
+  no auth, no throttle, no DB/Firebase/Azure calls; always 200 while the
+  process is up. Point UptimeRobot here (HTTP(s), 5min interval).
+- `GET /api/health/` reports DB connectivity + Firebase Auth readiness
+  (200 healthy / 503 degraded; never 500). Also auth- and throttle-free.
+- `gunicorn.conf.py` binds `$PORT`, gthread 1 worker x 3 threads, timeout 120;
+  Render start command: `gunicorn -c gunicorn.conf.py backend.wsgi`.
 
 ## CI/CD
 - `.github/workflows/deploy.yml`: triggered on push to `main`.
