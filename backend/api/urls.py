@@ -29,6 +29,7 @@ from api.views import (
     UserProfileView,
     UserDeviceView,
     HealthCheckView,
+    PingView,
     UploadRequestListCreateView,
     UploadRequestDetailView,
     UploadRequestSubmitView,
@@ -256,6 +257,7 @@ urlpatterns = [
     path("admin/feedback/analytics/", FeedbackAnalyticsView.as_view(), name="admin-feedback-analytics"),
     # Health check
     path("health/", HealthCheckView.as_view(), name="health-check"),
+    path("ping/", PingView.as_view(), name="ping"),
     # Upload request endpoints (company + admin)
     path("upload-requests/", UploadRequestListCreateView.as_view(), name="upload-request-list-create"),
     path("upload-requests/<int:request_id>/", UploadRequestDetailView.as_view(), name="upload-request-detail"),

@@ -640,3 +640,37 @@ class TestWebcamUploadView:
 
         assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
         assert 'error' in response.data
+
+
+@pytest.mark.django_db
+class TestPingAndHealthEndpoints:
+    def test_root_ping_returns_ok(self, api_client):
+        response = api_client.get('/')
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == {"status": "ok"}
+
+    def test_api_ping_returns_ok(self, api_client):
+        response = api_client.get(reverse('ping'))
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == {"status": "ok"}
+
+    def test_api_ping_no_auth_required(self, api_client):
+        api_client.credentials()
+        response = api_client.get(reverse('ping'))
+        assert response.status_code == status.HTTP_200_OK
+
+    def test_health_returns_200_or_503_never_500(self, api_client):
+        response = api_client.get(reverse('health-check'))
+        assert response.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    def test_health_reports_expected_keys(self, api_client):
+        response = api_client.get(reverse('health-check'))
+        body = response.json()
+        assert 'status' in body
+        assert 'db' in body
+        assert 'firebase' in body
+        assert 'azure' in body
+        assert 'huggingface' in body

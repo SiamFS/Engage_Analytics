@@ -911,8 +911,19 @@ class UserDeviceView(APIView):
         return Response(devices)
 
 
-class HealthCheckView(APIView):
+class PingView(APIView):
+    authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = []
+
+    def get(self, request):
+        return Response({"status": "ok"}, status=status.HTTP_200_OK)
+
+
+class HealthCheckView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = []
 
     def get(self, request):
         from django.db import connection
