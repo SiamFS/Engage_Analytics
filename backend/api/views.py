@@ -866,9 +866,12 @@ class MyEmotionView(generics.GenericAPIView):
 
         frames = EmotionFrame.objects.filter(
             video=video, viewer=request.user
-        ).select_related("recording").order_by("recording_id", "t_seconds")
+        ).order_by("t_seconds", "-recording_id")
 
-        timeline = [_frame_to_dict(f) for f in frames]
+        seconds = {}
+        for frame in frames:
+            seconds.setdefault(int(round(frame.t_seconds)), _frame_to_dict(frame))
+        timeline = list(seconds.values())
         distribution = {e: 0.0 for e in EMOTION_CLASSES}
         for frame in frames:
             for e in EMOTION_CLASSES:

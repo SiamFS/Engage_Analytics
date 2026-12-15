@@ -11,7 +11,8 @@ class ApiConfig(AppConfig):
         self._register_signals()
 
     def _register_signals(self):
-        from django.db.models.signals import pre_delete
+        from django.db import transaction
+        from django.db.models.signals import post_delete, pre_delete
         from django.dispatch import receiver
         import logging
 
@@ -34,3 +35,9 @@ class ApiConfig(AppConfig):
                 StorageService.delete_blob_from_url(instance.recording_url)
             if instance.thumbnail_url:
                 StorageService.delete_blob_from_url(instance.thumbnail_url)
+
+        @receiver(post_delete, sender="api.WebcamRecording", weak=False)
+        def refresh_emotion_summary(sender, instance, **kwargs):
+            from api.services.emotion_analysis_service import EmotionAnalysisService
+            video_id = instance.video_id
+            transaction.on_commit(lambda: EmotionAnalysisService.refresh_summary(video_id))

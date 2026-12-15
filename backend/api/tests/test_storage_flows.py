@@ -83,22 +83,6 @@ class TestRecordingLifecycle:
         assert sorted(c.args[0] for c in delete.call_args_list) == [f"{B2}/t/w.jpg", f"{B2}/w/w.webm"]
 
 
-class TestThumbnailRetry:
-    def test_retries_until_thumbnail_succeeds(self):
-        with patch("time.sleep"), patch.object(
-            WebcamUploadService, "generate_thumbnail", side_effect=[False, False, True]
-        ) as generate:
-            assert WebcamUploadService._generate_thumbnail_with_retry(1) is True
-        assert generate.call_count == 3
-
-    def test_gives_up_after_four_attempts(self):
-        with patch("time.sleep"), patch.object(
-            WebcamUploadService, "generate_thumbnail", return_value=False
-        ) as generate:
-            assert WebcamUploadService._generate_thumbnail_with_retry(1) is False
-        assert generate.call_count == 4
-
-
 @pytest.mark.django_db
 class TestPurgeLegacyMedia:
     def setup_rows(self):

@@ -1,6 +1,5 @@
 import logging
 import io
-import threading
 from typing import Optional, Tuple
 from django.utils import timezone
 from api.models import User, Video, WebcamRecording
@@ -50,108 +49,39 @@ class WebcamUploadService:
             return None
 
     @staticmethod
-    def generate_thumbnail(
-        recording_id: int,
-        video_bytes: Optional[bytes] = None,
-        video_path: Optional[str] = None,
-    ) -> bool:
+    def generate_thumbnail(recording: WebcamRecording, video_path: str) -> bool:
         import cv2
-        import tempfile
-        import os
         from PIL import Image
-
-        try:
-            recording = WebcamRecording.objects.get(id=recording_id)
-        except WebcamRecording.DoesNotExist:
-            return False
 
         if recording.thumbnail_url:
             return True
 
-        tmp_path = None
-        cap = None
+        cap = cv2.VideoCapture()
         try:
-            source = video_path
-            if not source:
-                if video_bytes:
-                    tmp = tempfile.NamedTemporaryFile(suffix=".webm", delete=False)
-                    tmp_path = tmp.name
-                    tmp.write(video_bytes)
-                    tmp.flush()
-                    tmp.close()
-                    source = tmp_path
-                else:
-                    try:
-                        video_bytes = StorageService.download_blob_from_url(recording.recording_url)
-                    except Exception as exc:
-                        logger.warning(f"Failed to download blob for thumbnail (recording {recording_id}): {exc}")
-                        return False
-
-                    if not video_bytes or len(video_bytes) == 0:
-                        logger.warning(f"Recording {recording_id} blob is empty, cannot generate thumbnail")
-                        return False
-
-                    tmp = tempfile.NamedTemporaryFile(suffix=".webm", delete=False)
-                    tmp_path = tmp.name
-                    tmp.write(video_bytes)
-                    tmp.flush()
-                    tmp.close()
-                    source = tmp_path
-
-            cap = cv2.VideoCapture(source)
-            if not cap.isOpened():
-                logger.warning(f"OpenCV could not open recording {recording_id} for thumbnail")
+            cap.open(video_path)
+            ok, frame = cap.read()
+            if not ok or frame is None:
                 return False
 
-            ret, frame = cap.read()
-            cap.release()
-            cap = None
-            if not ret or frame is None:
-                logger.warning(f"No frame could be read from recording {recording_id} for thumbnail")
-                return False
+            image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            image.thumbnail((320, 180), Image.LANCZOS)
+            buffer = io.BytesIO()
+            image.save(buffer, format="JPEG", quality=80)
 
-            h, w = frame.shape[:2]
-            if h == 0 or w == 0:
-                return False
-
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            img = Image.fromarray(rgb)
-            img.thumbnail((320, 180), Image.LANCZOS)
-
-            buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=80)
-            thumbnail_bytes = buf.getvalue()
-
-            upload_url, view_url = StorageService.get_thumbnail_urls(
-                f"recording_{recording.uuid}.jpg"
-            )
-            if not upload_url:
-                logger.warning(f"Failed to get thumbnail presigned URLs for recording {recording_id}")
-                return False
-
-            ok = StorageService.upload_bytes_to_presigned_url(
-                upload_url, thumbnail_bytes, "image/jpeg"
-            )
-            if not ok:
-                logger.warning(f"Failed to upload thumbnail bytes to storage for recording {recording_id}")
+            upload_url, view_url = StorageService.get_thumbnail_urls(f"recording_{recording.uuid}.jpg")
+            if not StorageService.upload_bytes_to_presigned_url(
+                upload_url, buffer.getvalue(), "image/jpeg"
+            ):
                 return False
 
             recording.thumbnail_url = view_url
             recording.save(update_fields=["thumbnail_url"])
-            logger.info(f"Thumbnail generated successfully for recording {recording_id}")
             return True
-
         except Exception as exc:
-            logger.error(f"Thumbnail generation failed for recording {recording_id}: {exc}", exc_info=True)
+            logger.error("Thumbnail generation failed for recording %s: %s", recording.id, type(exc).__name__)
             return False
         finally:
-            if cap is not None:
-                cap.release()
-            if tmp_path is not None:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
+            cap.release()
 
     @staticmethod
     def mark_upload_complete(recording_id: int, user: User, video_id: int) -> Optional[WebcamRecording]:
@@ -174,8 +104,6 @@ class WebcamUploadService:
         except WebcamRecording.DoesNotExist:
             return None
 
-        WebcamUploadService._trigger_thumbnail_async(recording_id)
-
         NotificationService.create_notification(
             recipient=user,
             notification_type="webcam_upload_complete",
@@ -185,28 +113,3 @@ class WebcamUploadService:
         )
 
         return recording
-
-    @staticmethod
-    def _generate_thumbnail_with_retry(recording_id: int) -> bool:
-        import time
-
-        for delay in [0.5, 1.0, 2.0, 4.0]:
-            time.sleep(delay)
-            if WebcamUploadService.generate_thumbnail(recording_id):
-                return True
-        return False
-
-    @staticmethod
-    def _trigger_thumbnail_async(recording_id: int) -> None:
-        """Generate thumbnail in background thread so the API response isn't blocked."""
-        def _run():
-            from django.db import close_old_connections
-            try:
-                WebcamUploadService._generate_thumbnail_with_retry(recording_id)
-            except Exception:
-                logger.exception(f"Background thumbnail generation failed for recording {recording_id}")
-            finally:
-                close_old_connections()
-
-        t = threading.Thread(target=_run, daemon=True)
-        t.start()

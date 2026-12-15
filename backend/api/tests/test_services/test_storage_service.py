@@ -111,7 +111,6 @@ class TestObjectAccess:
         with patch.object(StorageService, "get_client") as get_client:
             assert StorageService.parse_object_url(url) is None
             assert StorageService.delete_blob_from_url(url) is False
-            assert StorageService.download_blob_from_url(url) is None
             assert StorageService.download_blob_to_tempfile(url) is None
             get_client.assert_not_called()
 
@@ -120,12 +119,6 @@ class TestObjectAccess:
         with patch.object(StorageService, "get_client") as get_client:
             assert StorageService.delete_blob_from_url(view) is True
             get_client.return_value.delete_object.assert_called_once_with(Bucket="ea-videos", Key="ad_1")
-
-    def test_download_empty_object_returns_none(self, b2_settings):
-        _, view = StorageService.get_emotion_urls("w.webm")
-        with patch.object(StorageService, "get_client") as get_client:
-            get_client.return_value.head_object.return_value = {"ContentLength": 0}
-            assert StorageService.download_blob_from_url(view) is None
 
     def test_tempfile_contains_streamed_content(self, b2_settings):
         _, view = StorageService.get_emotion_urls("w.webm")

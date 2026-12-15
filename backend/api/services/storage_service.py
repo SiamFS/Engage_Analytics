@@ -175,19 +175,6 @@ class StorageService:
             return False
 
     @classmethod
-    def download_blob_from_url(cls, blob_url: str) -> Optional[bytes]:
-        """Download object bytes using the account key (the stored view URL may be expired)."""
-        parsed = cls.parse_object_url(blob_url)
-        if not parsed or not cls.is_configured():
-            return None
-        bucket, key = parsed
-        client = cls.get_client()
-        head = client.head_object(Bucket=bucket, Key=key)
-        if head.get("ContentLength", 0) == 0:
-            return None
-        return client.get_object(Bucket=bucket, Key=key)["Body"].read()
-
-    @classmethod
     def download_blob_to_tempfile(cls, blob_url: str) -> Optional[str]:
         """Stream object content to a temp file. Caller must clean up the file."""
         parsed = cls.parse_object_url(blob_url)

@@ -452,6 +452,7 @@ class WebcamRecording(models.Model):
     analysis_error = models.TextField(blank=True, null=True)
     analysis_attempts = models.PositiveIntegerField(default=0)
     analysis_started_at = models.DateTimeField(null=True, blank=True)
+    time_map = models.JSONField(default=list, blank=True)
     points_awarded = models.BooleanField(default=False)
     liveness_data = models.JSONField(default=dict, blank=True)
     liveness_passed = models.BooleanField(default=False)

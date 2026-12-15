@@ -336,9 +336,10 @@ class TestNormalizeEmotions:
         return EmotionAnalysisService
 
     def test_normalize_emotions_with_empty_inputs(self, service):
-        """Test _normalize_emotions handles empty/null gracefully."""
-        assert sum(service._normalize_emotions(None).values()) == 0.0
-        assert sum(service._normalize_emotions([]).values()) == 0.0
+        """An empty model answer is an error, never a made-up emotion."""
+        for empty in (None, []):
+            with pytest.raises(ValueError):
+                service._normalize_emotions(empty)
 
     def test_normalize_emotions_with_valid_list(self, service):
         """Test _normalize_emotions with a typical HF response."""

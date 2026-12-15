@@ -64,6 +64,9 @@ jobs:
       - name: Install dependencies
         run: pip install -q -r requirements-analysis.txt
 
+      - name: Hide expired videos
+        run: python manage.py check_video_privacy
+
       - name: Analyse recordings
         env:
           TRIGGER: ${{ github.event_name == 'schedule' && 'cron' || 'manual' }}
