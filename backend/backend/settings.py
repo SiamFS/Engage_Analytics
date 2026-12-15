@@ -234,7 +234,6 @@ FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:3000')
 
 CRONJOBS = [
     ('0 * * * *', 'django.core.management.call_command', ['check_video_privacy']),
-    ('0 6 * * *', 'django.core.management.call_command', ['run_emotion_analysis']),
 ]
 
 AUTH_USER_MODEL = 'api.User'
@@ -274,9 +273,13 @@ if sentry_sdk and ENVIRONMENT == 'PROD' and os.getenv('SENTRY_DSN'):
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 
-# Emotion analysis (Hugging Face serverless inference)
-HF_API_TOKEN = os.getenv('HF_API_TOKEN')
+# Emotion analysis (runs in .github/workflows/emotion-analysis.yml)
 HF_EMOTION_MODEL = os.getenv('HF_EMOTION_MODEL', 'trpakov/vit-face-expression')
+HF_EMOTION_MODEL_REVISION = os.getenv(
+    'HF_EMOTION_MODEL_REVISION', 'ef0bc6fc34241b6587e7e009e7711357be28c024'
+)
+GITHUB_ANALYSIS_TOKEN = os.getenv('GITHUB_ANALYSIS_TOKEN')
+GITHUB_REPO = os.getenv('GITHUB_REPO', 'SiamFS/Engage_Analytics')
 ANALYSIS_FRAME_RATE = int(os.getenv('ANALYSIS_FRAME_RATE', '1'))
 ANALYSIS_MAX_FRAMES = int(os.getenv('ANALYSIS_MAX_FRAMES', '600'))
 

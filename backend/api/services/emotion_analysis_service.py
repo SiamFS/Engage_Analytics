@@ -1,6 +1,4 @@
 import logging
-import tempfile
-import time
 from datetime import timedelta
 from typing import List, Dict, Optional, Tuple
 
@@ -21,23 +19,26 @@ from api.services.notification_service import NotificationService
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_EMOTION_MODEL = "trpakov/vit-face-expression"
 MAX_FRAMES = 600
-MAX_BACKOFF = 60
 CANONICAL = {e.lower(): e for e in EMOTION_CLASSES}
 
 
 class EmotionAnalysisService:
     @classmethod
-    def run(cls, trigger: str = "cron", video_id: int = None) -> AnalysisRunLog:
+    def run(
+        cls, trigger: str = "cron", video_id: int = None, run_log_id: int = None
+    ) -> AnalysisRunLog:
         statuses = ["pending", "failed"] if trigger == "manual" else ["pending"]
 
-        run_log = AnalysisRunLog.objects.create(trigger=trigger, status="running", total=0)
+        run_log = AnalysisRunLog.objects.filter(id=run_log_id).first() if run_log_id else None
+        if run_log is None:
+            run_log = AnalysisRunLog.objects.create(trigger=trigger, status="running", total=0)
         affected_videos = set()
         completed_count = 0
         failed_count = 0
 
         try:
+            cls._load_model()
             candidates = cls._claim_recordings(statuses, video_id=video_id)
 
             run_log.total = len(candidates)
@@ -307,73 +308,16 @@ class EmotionAnalysisService:
         return cls._haar
 
     @classmethod
+    def _load_model(cls) -> None:
+        from api.services.emotion_model import load_emotion_model
+
+        load_emotion_model()
+
+    @classmethod
     def _classify_face(cls, face_image) -> List[Dict]:
-        import io
-        import json
-        import requests
+        from api.services.emotion_model import classify_face
 
-        model = getattr(settings, "HF_EMOTION_MODEL", None) or DEFAULT_EMOTION_MODEL
-        token = getattr(settings, "HF_API_TOKEN", None)
-        if not token:
-            raise RuntimeError("HF_API_TOKEN is not configured")
-
-        buf = io.BytesIO()
-        face_image.save(buf, format="PNG")
-        image_bytes = buf.getvalue()
-
-        delay = 1
-        attempt = 0
-        while True:
-            attempt += 1
-            try:
-                resp = requests.post(
-                    f"https://router.huggingface.co/hf-inference/models/{model}",
-                    data=image_bytes,
-                    headers={
-                        "Authorization": f"Bearer {token}",
-                        "Content-Type": "application/octet-stream",
-                    },
-                    timeout=60,
-                )
-
-                if resp.status_code == 200:
-                    try:
-                        body = resp.json()
-                    except json.JSONDecodeError:
-                        raise RuntimeError(f"HF returned invalid JSON: {resp.text[:500]}")
-
-                    if isinstance(body, dict) and "error" in body:
-                        error_msg = str(body.get("error", "")).lower()
-                        if "loading" in error_msg:
-                            estimated = body.get("estimated_time", delay)
-                            wait = min(float(estimated), MAX_BACKOFF)
-                            if attempt <= 10:
-                                time.sleep(wait)
-                                delay = wait * 1.5
-                                continue
-                            raise RuntimeError(f"HF model still loading after {attempt} attempts: {body['error']}")
-                        raise RuntimeError(f"HF returned error: {body['error']}")
-
-                    if not isinstance(body, list) or len(body) == 0:
-                        raise RuntimeError(f"HF returned unexpected response format: {resp.text[:500]}")
-
-                    return body
-
-                resp.raise_for_status()
-
-            except (RuntimeError, requests.RequestException, json.JSONDecodeError) as exc:
-                if isinstance(exc, RuntimeError) and not isinstance(exc, (requests.RequestException, json.JSONDecodeError)):
-                    raise
-                msg = str(exc).lower()
-                is_retryable = (
-                    "429" in msg or "rate" in msg or "timeout" in msg
-                    or "503" in msg or "502" in msg
-                )
-                if is_retryable and attempt <= 6:
-                    time.sleep(min(delay, MAX_BACKOFF))
-                    delay *= 2
-                    continue
-                raise
+        return classify_face(face_image)
 
     @classmethod
     def _normalize_emotions(cls, raw) -> Dict[str, float]:

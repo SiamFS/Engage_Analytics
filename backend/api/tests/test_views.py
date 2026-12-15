@@ -673,7 +673,6 @@ class TestPingAndHealthEndpoints:
         assert 'db' in body
         assert 'firebase' in body
         assert 'storage' in body
-        assert 'huggingface' in body
 
     def test_ping_with_browser_accept_header(self, api_client):
         response = api_client.get(

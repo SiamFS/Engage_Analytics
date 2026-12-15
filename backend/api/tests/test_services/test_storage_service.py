@@ -46,7 +46,7 @@ class TestPresignedUrls:
 
     def test_recording_view_url_fits_model_column(self, b2_settings):
         b2_settings.B2_KEY_ID = "0" * 25
-        b2_settings.B2_THUMBNAIL_BUCKET = "engage-thumbnails-6c7518"
+        b2_settings.B2_THUMBNAIL_BUCKET = "engage-thumbnails-000000"
         name = "webcam-123456-2026-12-15T10-00-00-000Z-abcdefgh.webm"
         _, view = StorageService.get_thumbnail_urls(f"thumb_123456_{name}.jpg")
         assert len(view) <= 500

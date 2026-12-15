@@ -58,6 +58,7 @@ from api.services import (
     VideoLikeService,
     VideoShareService,
     EmotionAnalysisService,
+    AnalysisDispatchService,
 )
 from api.utils import safe_int_param
 from api.permissions import IsAdmin, IsCompanyOrAdmin, IsCompanyOrAdminOrOwner
@@ -674,6 +675,23 @@ class RunEmotionAnalysisView(generics.GenericAPIView):
 
     def post(self, request):
         video_id = request.data.get("video_id") or None
+        if video_id is not None:
+            video_id = get_object_or_404(Video, id=video_id).id
+
+        if AnalysisDispatchService.active_run():
+            return Response({"status": "already_running"}, status=status.HTTP_202_ACCEPTED)
+
+        if AnalysisDispatchService.is_configured():
+            run_log = AnalysisDispatchService.dispatch(video_id=video_id)
+            if run_log.status == "failed":
+                return Response({"error": run_log.error}, status=status.HTTP_502_BAD_GATEWAY)
+            return Response({"status": "started"}, status=status.HTTP_202_ACCEPTED)
+
+        if settings.ENVIRONMENT == "PROD":
+            return Response(
+                {"error": "Manual analysis is not configured on this server."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
         def _run():
             try:
@@ -964,7 +982,6 @@ class HealthCheckView(APIView):
             checks["firebase"] = False
 
         checks["storage"] = StorageService.is_configured()
-        checks["huggingface"] = bool(settings.HF_API_TOKEN)
 
         all_ok = all(checks.values())
         status_code = status.HTTP_200_OK if all_ok else status.HTTP_503_SERVICE_UNAVAILABLE

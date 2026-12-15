@@ -1,23 +1,22 @@
 # AGENTS.md — EngageAnalytics (h3cker)
 
 Video emotion analytics for ad effectiveness. Viewers watch ads (optionally with
-webcam on); webcam recordings are stored on Backblaze B2; a daily batch calls a
-Hugging Face facial-emotion model and produces per-video + per-viewer analytics.
+webcam on); webcam recordings are stored on Backblaze B2; a daily batch runs a
+facial-emotion model and produces per-video + per-viewer analytics.
 
 ## Stack
 - Backend: Django 5 + DRF, Firebase auth, PostgreSQL, Backblaze B2 (S3 API), Firestore.
 - Frontend: React 18 + Vite + Tailwind + Flowbite, Firebase, recharts.
-- Deploy: Render (free tier), Hugging Face serverless Inference.
+- Deploy: Render (free tier); emotion batch on GitHub Actions.
 
 ## Repo layout
 - `backend/` Django project (`backend/` settings, `api/` app: models, views,
   serializers, services/, management/commands/, tests/).
 - `frontend/src/` React (`components/`, `contexts/AuthProvider`, `utils/`,
   `Routes/`, `firebase/`).
-- Emotion model: the backend consumes a pre-trained Hugging Face FER model via
-  the serverless `image_classification` API (default
-  `trpakov/vit-face-expression`). No training code lives in
-  this repo; override `HF_EMOTION_MODEL` only if you deploy your own model.
+- Emotion model: open-source `trpakov/vit-face-expression` (ONNX), run locally by
+  `api/services/emotion_model.py`. `onnxruntime` is only in
+  `requirements-analysis.txt`: the model is too big for Render's 512 MB.
 
 ## Common commands
 Backend (venv):
@@ -39,9 +38,10 @@ Frontend:
   (sets `upload_status=completed`) — nothing auto-sets this.**
 - Emotion analytics: `management/commands/run_emotion_analysis.py` (also callable
   from `POST /api/admin/run-emotion-analysis/`) downloads recordings, samples
-  frames, crops faces (mediapipe/opencv), calls HF `image_classification`, stores
-  `EmotionFrame`, aggregates `VideoEmotionSummary`. Scheduled daily 12pm BD via
-  `django-crontab` (kept alive by an external ping); admin "Run now" is the manual path.
+  frames, crops faces (mediapipe/opencv), runs the ONNX model, stores
+  `EmotionFrame`, aggregates `VideoEmotionSummary`. Scheduled daily ~12pm BD by
+  `.github/workflows/emotion-analysis.yml`; admin "Run now" dispatches that workflow
+  (needs `GITHUB_ANALYSIS_TOKEN` on Render). See `docs/EMOTION_ANALYSIS.md`.
 
 ## Conventions
 - Backend logic lives in `api/services/` (one class per domain); views are thin
@@ -109,7 +109,7 @@ Frontend:
   Calls `VideoService.adminDeleteWebcamRecording(recordingId)`.
 
 ## Testing
-- Backend unit tests in `api/tests/` (mock the HF client + frame extraction).
+- Backend unit tests in `api/tests/` (mock the model + frame extraction).
 - Cover: aggregation math, idempotent rerun, API permission rules.
 
 ## Deployment (Render free)
@@ -185,14 +185,13 @@ Frontend:
 ## Gotchas
 - `upload_status` is NOT auto-set; the completion endpoint is required or the
   analysis cron never fires.
-- Faces are sent to Hugging Face for inference (privacy trade-off, accepted);
-  only tight crops leave our server, raw video stays on B2.
+- Faces are analysed on the GitHub runner and not sent to any inference API. The repo is
+  public, so job logs are public: never log viewer data or signed URLs.
 - B2 setup lives in `docs/B2_SETUP.md`. Buckets need the "keep only last version"
   lifecycle rule (otherwise deletes free no space) and a CORS rule per frontend origin.
 - `StorageService` ignores URLs whose host is not `B2_ENDPOINT_URL`; old Azure rows are
   removed with `python manage.py purge_legacy_media` (dry run unless `--confirm`).
-- HF free ~100 req/min; use exponential backoff.
-- Free tier = 0.1 CPU; the batch is CPU-light (ML is offloaded to HF).
+- Render free = 0.1 CPU / 512 MB; never run the emotion model there.
 - `VideoService._cache` is static and shared across components. On mutation
   (delete, edit, toggle like), manually clear affected cache entries. The
   `inProgress` dedup caches rejected Promises — callers get the cached rejection
@@ -204,9 +203,7 @@ Frontend:
   event listener churn on every frame. Use refs for values needed in event
   handlers (`isPlayingRef`, `webcamPermissionRef`) and isolate `beforeunload`
   into its own effect.
-- Emotion analysis pipeline blocks synchronously on HF inference. For 600 frames
-  at ~2s each that's ~20 min per recording. No circuit breaker — if HF is down
-  the 6-retry backoff adds 63s per frame.
+- If the model cannot load, the run fails before claiming recordings, so they stay `pending`.
 - `DashboardHome.jsx` route links must match actual routes in `Routes.jsx`.
   The old `/dashboard/admin/users`, `/dashboard/admin/videos`,
   `/dashboard/admin/settings` routes do not exist and cause blank pages.

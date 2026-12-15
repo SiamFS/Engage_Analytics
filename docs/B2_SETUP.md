@@ -15,7 +15,7 @@
    B2_WEBCAM_BUCKET=
    ```
 
-   Do not add them to GitHub secrets. CI must not reach real storage.
+   The emotion-analysis workflow also needs them as GitHub secrets (see `EMOTION_ANALYSIS.md`). Never pass them to the test workflows.
 6. Add a CORS rule so browsers can upload. This needs the B2 CLI, run once per bucket and again whenever the frontend domain changes:
 
    ```
