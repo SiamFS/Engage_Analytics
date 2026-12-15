@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import VideoService from '../../../utils/VideoService';
 import { FaceTracker } from '../../../utils/FaceTracker';
 import { useToast } from '../../../utils/ToastService';
+import { getUploadSession } from '../../../utils/uploadSession';
 
 const STORAGE_KEY = 'wc_recording_indicator_visible';
 const CONSENT_KEY = 'wc_webcam_consent';
@@ -65,6 +66,7 @@ const WebcamRecorder = forwardRef(({
   const streamRef = useRef(null);
   const recordingTimeoutRef = useRef(null);
   const pendingBlobRef = useRef(null);
+  const uploadSessionRef = useRef(null);
   const mountedRef = useRef(true);
   const recordingCompletedRef = useRef(false);
   const faceTrackerRef = useRef(null);
@@ -790,23 +792,27 @@ const WebcamRecorder = forwardRef(({
       setUploadProgress(0);
       setUploadError(null);
       
-      // Generate a unique filename with timestamp and random ID
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const randomId = Math.random().toString(36).substring(2, 10);
-      const filename = `webcam-${videoId}-${timestamp}-${randomId}.webm`;
-      
-      console.log(`Initiating webcam recording upload for video ID: ${videoId} with filename: ${filename}`);
-      
-      // Request upload URL from backend
-      const response = await VideoService.initiateWebcamUpload(videoId, filename);
+      const session = await getUploadSession(uploadSessionRef.current, recordingBlob, async () => {
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const randomId = Math.random().toString(36).substring(2, 10);
+        const newFilename = `webcam-${videoId}-${timestamp}-${randomId}.webm`;
 
-      if (!response?.upload_url) {
-        throw new Error('Failed to get webcam upload URL from server');
-      }
+        const response = await VideoService.initiateWebcamUpload(videoId, newFilename);
 
-      const recordingId = response?.recording_id;
+        if (!response?.upload_url) {
+          throw new Error('Failed to get webcam upload URL from server');
+        }
 
-      console.log('Received upload URL, starting upload to Azure...');
+        return {
+          uploadUrl: response.upload_url,
+          recordingId: response.recording_id,
+          filename: newFilename,
+        };
+      });
+      uploadSessionRef.current = session;
+      const { uploadUrl, recordingId, filename } = session;
+
+      console.log('Received upload URL, starting upload to storage...');
 
       // Create File object with explicit MIME type
       const fileToUpload = new File([recordingBlob], filename, { 
@@ -816,7 +822,7 @@ const WebcamRecorder = forwardRef(({
 
       // Upload the recording with chunked upload for better reliability
       await VideoService.uploadFileToBlob(
-        response.upload_url,
+        uploadUrl,
         fileToUpload,
         (progress) => {
           console.log(`Upload progress: ${progress}%`);
@@ -827,6 +833,7 @@ const WebcamRecorder = forwardRef(({
       console.log('Webcam recording uploaded successfully');
       recordingCompletedRef.current = true;
       pendingBlobRef.current = null;
+      uploadSessionRef.current = null;
 
       // Signal the backend that the blob upload finished so the analysis
       // cron can pick this recording up. Best-effort; do not block the UI.

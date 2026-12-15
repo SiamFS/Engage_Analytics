@@ -1,11 +1,11 @@
 # AGENTS.md — EngageAnalytics (h3cker)
 
 Video emotion analytics for ad effectiveness. Viewers watch ads (optionally with
-webcam on); webcam recordings are stored on Azure; a daily batch calls a
+webcam on); webcam recordings are stored on Backblaze B2; a daily batch calls a
 Hugging Face facial-emotion model and produces per-video + per-viewer analytics.
 
 ## Stack
-- Backend: Django 5 + DRF, Firebase auth, PostgreSQL, Azure Blob Storage, Firestore.
+- Backend: Django 5 + DRF, Firebase auth, PostgreSQL, Backblaze B2 (S3 API), Firestore.
 - Frontend: React 18 + Vite + Tailwind + Flowbite, Firebase, recharts.
 - Deploy: Render (free tier), Hugging Face serverless Inference.
 
@@ -33,7 +33,7 @@ Frontend:
 - Auth: Firebase id-token -> `Authorization: Bearer` ->
   `backend/authentication.py` verifies + get_or_creates `User` (keyed by
   `firebase_uid`). Roles: admin / company / user.
-- Uploads: backend mints Azure SAS URLs (`services/azure_storage_service.py`);
+- Uploads: backend mints B2 presigned URLs (`services/storage_service.py`);
   client uploads directly to blob; `WebcamRecording` tracks each recording.
   **Recording completion is signaled by `PATCH .../webcam-upload/<id>/complete/`
   (sets `upload_status=completed`) — nothing auto-sets this.**
@@ -116,13 +116,13 @@ Frontend:
 - Single instance; keep the web service awake via an external uptime ping
   (django-crontab needs the process alive).
 - Release command: `python manage.py crontab add`.
-- Env: copy `.env.example` -> `.env`; set all 22 vars in Render dashboard.
+- Env: copy `.env.example` -> `.env`; set every var in Render dashboard.
 - Build command: `pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate`
 - Start command: `gunicorn backend.wsgi`
 
 ## Health check
 - `GET /api/ping/` (and site root `/`) — zero-dependency keep-alive endpoint:
-  no auth, no throttle, no DB/Firebase/Azure calls; always 200 while the
+  no auth, no throttle, no DB/Firebase/storage calls; always 200 while the
   process is up. Point UptimeRobot here (HTTP(s), 5min interval).
 - `GET /api/health/` reports DB connectivity + Firebase Auth readiness
   (200 healthy / 503 degraded; never 500). Also auth- and throttle-free.
@@ -133,7 +133,8 @@ Frontend:
 - `.github/workflows/deploy.yml`: triggered on push to `main`.
 - Three sequential jobs: `test-backend` (pytest on ephemeral PG) → `test-frontend`
   (npm ci + build) → `deploy` (curl Render deploy hook).
-- All 22 Firebase/Azure env vars must be mirrored as GitHub secrets.
+- Firebase env vars must be mirrored as GitHub secrets. Do NOT add `B2_*` there:
+  tests must never reach real storage.
 
 ## Migrations
 - Migration `0010_uuid_indexes_and_duration.py` adds:
@@ -185,7 +186,11 @@ Frontend:
 - `upload_status` is NOT auto-set; the completion endpoint is required or the
   analysis cron never fires.
 - Faces are sent to Hugging Face for inference (privacy trade-off, accepted);
-  only tight crops leave our server, raw video stays on Azure.
+  only tight crops leave our server, raw video stays on B2.
+- B2 setup lives in `docs/B2_SETUP.md`. Buckets need the "keep only last version"
+  lifecycle rule (otherwise deletes free no space) and a CORS rule per frontend origin.
+- `StorageService` ignores URLs whose host is not `B2_ENDPOINT_URL`; old Azure rows are
+  removed with `python manage.py purge_legacy_media` (dry run unless `--confirm`).
 - HF free ~100 req/min; use exponential backoff.
 - Free tier = 0.1 CPU; the batch is CPU-light (ML is offloaded to HF).
 - `VideoService._cache` is static and shared across components. On mutation

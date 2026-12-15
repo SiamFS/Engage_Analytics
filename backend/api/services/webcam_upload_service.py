@@ -4,7 +4,7 @@ import threading
 from typing import Optional, Tuple
 from django.utils import timezone
 from api.models import User, Video, WebcamRecording
-from api.services.azure_storage_service import AzureStorageService
+from api.services.storage_service import StorageService
 from api.services.notification_service import NotificationService
 
 logger = logging.getLogger(__name__)
@@ -15,15 +15,15 @@ class WebcamUploadService:
     @staticmethod
     def prepare_webcam_upload(filename: str) -> tuple[str, str]:
         """
-        Generates SAS URLs for webcam recording uploads and views.
+        Generates presigned URLs for webcam recording uploads and views.
         Returns: (upload_url, view_url)
         """
         try:
-            upload_url, view_url = AzureStorageService.get_emotion_urls(filename)
+            upload_url, view_url = StorageService.get_emotion_urls(filename)
             return upload_url, view_url
         except Exception as e:
             logger.error(
-                f"Failed to generate SAS tokens for webcam recording: {str(e)}",
+                f"Failed to generate presigned URLs for webcam recording: {str(e)}",
                 exc_info=True,
             )
             return None, None
@@ -80,7 +80,7 @@ class WebcamUploadService:
                     source = tmp_path
                 else:
                     try:
-                        video_bytes = AzureStorageService.download_blob_from_url(recording.recording_url)
+                        video_bytes = StorageService.download_blob_from_url(recording.recording_url)
                     except Exception as exc:
                         logger.warning(f"Failed to download blob for thumbnail (recording {recording_id}): {exc}")
                         return False
@@ -120,18 +120,18 @@ class WebcamUploadService:
             img.save(buf, format="JPEG", quality=80)
             thumbnail_bytes = buf.getvalue()
 
-            upload_url, view_url = AzureStorageService.get_thumbnail_urls(
+            upload_url, view_url = StorageService.get_thumbnail_urls(
                 f"thumb_{recording.id}_{recording.filename or 'recording'}.jpg"
             )
             if not upload_url:
-                logger.warning(f"Failed to get thumbnail SAS URLs for recording {recording_id}")
+                logger.warning(f"Failed to get thumbnail presigned URLs for recording {recording_id}")
                 return False
 
-            ok = AzureStorageService.upload_bytes_to_sas_url(
+            ok = StorageService.upload_bytes_to_presigned_url(
                 upload_url, thumbnail_bytes, "image/jpeg"
             )
             if not ok:
-                logger.warning(f"Failed to upload thumbnail bytes to Azure for recording {recording_id}")
+                logger.warning(f"Failed to upload thumbnail bytes to storage for recording {recording_id}")
                 return False
 
             recording.thumbnail_url = view_url
@@ -152,7 +152,7 @@ class WebcamUploadService:
                     pass
 
     @staticmethod
-    def mark_upload_complete(recording_id: int, user: User) -> Optional[WebcamRecording]:
+    def mark_upload_complete(recording_id: int, user: User, video_id: int) -> Optional[WebcamRecording]:
         """Marks a webcam recording's blob upload as completed (sets upload_status)."""
         from django.db import transaction
 
@@ -160,7 +160,7 @@ class WebcamUploadService:
             with transaction.atomic():
                 recording = (
                     WebcamRecording.objects.select_for_update()
-                    .get(id=recording_id, recorder=user)
+                    .get(id=recording_id, recorder=user, video_id=video_id)
                 )
                 recording.upload_status = "completed"
                 recording.upload_completed_at = timezone.now()
@@ -185,21 +185,22 @@ class WebcamUploadService:
         return recording
 
     @staticmethod
+    def _generate_thumbnail_with_retry(recording_id: int) -> bool:
+        import time
+
+        for delay in [0.5, 1.0, 2.0, 4.0]:
+            time.sleep(delay)
+            if WebcamUploadService.generate_thumbnail(recording_id):
+                return True
+        return False
+
+    @staticmethod
     def _trigger_thumbnail_async(recording_id: int) -> None:
         """Generate thumbnail in background thread so the API response isn't blocked."""
         def _run():
-            import time
             from django.db import close_old_connections
             try:
-                for delay in [0.5, 1.0, 2.0, 4.0]:
-                    time.sleep(delay)
-                    try:
-                        WebcamUploadService.generate_thumbnail(recording_id)
-                        break
-                    except Exception:
-                        pass
-                else:
-                    WebcamUploadService.generate_thumbnail(recording_id)
+                WebcamUploadService._generate_thumbnail_with_retry(recording_id)
             except Exception:
                 logger.exception(f"Background thumbnail generation failed for recording {recording_id}")
             finally:

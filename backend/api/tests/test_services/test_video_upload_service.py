@@ -21,11 +21,11 @@ def test_user(db):
 class TestVideoUploadService:
     """Test suite for VideoUploadService."""
 
-    @patch('api.services.azure_storage_service.AzureStorageService.get_video_urls')
-    @patch('api.services.azure_storage_service.AzureStorageService.get_thumbnail_urls')
+    @patch('api.services.storage_service.StorageService.get_video_urls')
+    @patch('api.services.storage_service.StorageService.get_thumbnail_urls')
     def test_prepare_video_upload_success(self, mock_get_thumbnail_urls, mock_get_video_urls):
         """Test successfully preparing a video upload with SAS URLs."""
-        # Mock the Azure storage service responses
+        # Mock the storage storage service responses
         mock_get_video_urls.return_value = (
             "https://example.com/video-upload?sas=token1",
             "https://example.com/video-view?sas=token2"
@@ -48,16 +48,16 @@ class TestVideoUploadService:
         assert thumbnail_upload_url == "https://example.com/thumbnail-upload?sas=token3"
         assert thumbnail_view_url == "https://example.com/thumbnail-view?sas=token4"
         
-        # Verify the Azure service methods were called correctly
+        # Verify the storage service methods were called correctly
         mock_get_video_urls.assert_called_once_with(filename)
         mock_get_thumbnail_urls.assert_called_once_with(filename)
 
-    @patch('api.services.azure_storage_service.AzureStorageService.get_video_urls')
-    @patch('api.services.azure_storage_service.AzureStorageService.get_thumbnail_urls')
+    @patch('api.services.storage_service.StorageService.get_video_urls')
+    @patch('api.services.storage_service.StorageService.get_thumbnail_urls')
     def test_prepare_video_upload_handles_video_url_exception(self, mock_get_thumbnail_urls, mock_get_video_urls):
         """Test handling exceptions when generating video URLs."""
         # Mock the get_video_urls method to raise an exception
-        mock_get_video_urls.side_effect = Exception("Azure storage error")
+        mock_get_video_urls.side_effect = Exception("storage storage error")
         
         filename = "test_video.mp4"
         
@@ -67,13 +67,13 @@ class TestVideoUploadService:
         # Verify all URLs are None due to exception
         assert result == (None, None, None, None)
         
-        # Verify the Azure service method was called
+        # Verify the storage service method was called
         mock_get_video_urls.assert_called_once_with(filename)
         # Thumbnail URLs should not be called due to exception in video URLs
         mock_get_thumbnail_urls.assert_not_called()
 
-    @patch('api.services.azure_storage_service.AzureStorageService.get_video_urls')
-    @patch('api.services.azure_storage_service.AzureStorageService.get_thumbnail_urls')
+    @patch('api.services.storage_service.StorageService.get_video_urls')
+    @patch('api.services.storage_service.StorageService.get_thumbnail_urls')
     def test_prepare_video_upload_handles_thumbnail_url_exception(self, mock_get_thumbnail_urls, mock_get_video_urls):
         """Test handling exceptions when generating thumbnail URLs."""
         # Mock the get_video_urls method to succeed
@@ -82,7 +82,7 @@ class TestVideoUploadService:
             "https://example.com/video-view?sas=token2"
         )
         # Mock the get_thumbnail_urls method to raise an exception
-        mock_get_thumbnail_urls.side_effect = Exception("Azure storage error")
+        mock_get_thumbnail_urls.side_effect = Exception("storage storage error")
         
         filename = "test_video.mp4"
         
@@ -92,7 +92,7 @@ class TestVideoUploadService:
         # Verify all URLs are None due to exception
         assert result == (None, None, None, None)
         
-        # Verify the Azure service methods were called
+        # Verify the storage service methods were called
         mock_get_video_urls.assert_called_once_with(filename)
         mock_get_thumbnail_urls.assert_called_once_with(filename)
 
@@ -135,11 +135,11 @@ class TestVideoUploadService:
         # Verify serializer.save was called
         mock_serializer.save.assert_called_once()
 
-    @patch('api.services.azure_storage_service.AzureStorageService.get_video_urls')
-    @patch('api.services.azure_storage_service.AzureStorageService.get_thumbnail_urls')
+    @patch('api.services.storage_service.StorageService.get_video_urls')
+    @patch('api.services.storage_service.StorageService.get_thumbnail_urls')
     def test_integration_prepare_and_save(self, mock_get_thumbnail_urls, mock_get_video_urls, test_user):
         """Test the integration of preparing URLs and saving metadata."""
-        # Mock the Azure storage service responses
+        # Mock the storage storage service responses
         mock_get_video_urls.return_value = (
             "https://example.com/video-upload?sas=token1",
             "https://example.com/video-view?sas=token2"

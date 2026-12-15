@@ -19,16 +19,16 @@ class ApiConfig(AppConfig):
 
         @receiver(pre_delete, sender="api.Video")
         def cleanup_video_blobs(sender, instance, **kwargs):
-            from api.services.azure_storage_service import AzureStorageService
+            from api.services.storage_service import StorageService
             if instance.video_url:
-                AzureStorageService.delete_blob_from_url(instance.video_url)
+                StorageService.delete_blob_from_url(instance.video_url)
             if instance.thumbnail_url:
-                AzureStorageService.delete_blob_from_url(instance.thumbnail_url)
+                StorageService.delete_blob_from_url(instance.thumbnail_url)
 
         @receiver(pre_delete, sender="api.WebcamRecording")
         def cleanup_recording_blobs(sender, instance, **kwargs):
-            from api.services.azure_storage_service import AzureStorageService
+            from api.services.storage_service import StorageService
             if instance.recording_url:
-                AzureStorageService.delete_blob_from_url(instance.recording_url)
+                StorageService.delete_blob_from_url(instance.recording_url)
             if instance.thumbnail_url:
-                AzureStorageService.delete_blob_from_url(instance.thumbnail_url)
+                StorageService.delete_blob_from_url(instance.thumbnail_url)

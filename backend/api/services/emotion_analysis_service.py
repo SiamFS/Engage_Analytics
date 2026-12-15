@@ -183,9 +183,9 @@ class EmotionAnalysisService:
 
     @classmethod
     def _download_recording(cls, recording: WebcamRecording) -> Optional[str]:
-        from api.services.azure_storage_service import AzureStorageService
+        from api.services.storage_service import StorageService
 
-        return AzureStorageService.download_blob_to_tempfile(recording.recording_url)
+        return StorageService.download_blob_to_tempfile(recording.recording_url)
 
     @classmethod
     def _extract_faces(

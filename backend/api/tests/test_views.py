@@ -588,7 +588,7 @@ class TestUserPointsView:
 
 @pytest.mark.django_db
 class TestWebcamUploadView:
-    @patch('api.services.AzureStorageService.generate_sas_url', autospec=True)
+    @patch('api.services.StorageService.generate_presigned_url', autospec=True)
     @patch('api.services.PointsService.award_points_for_webcam_upload', autospec=True)
     def test_webcam_upload_success(self, mock_award_points, mock_generate_sas, authenticated_client, test_video, test_user, viewer_profile):
         """Test successfully generating webcam upload URL and awarding points."""
@@ -629,7 +629,7 @@ class TestWebcamUploadView:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    @patch('api.services.AzureStorageService.generate_sas_url', autospec=True)
+    @patch('api.services.StorageService.generate_presigned_url', autospec=True)
     def test_webcam_upload_sas_generation_fails(self, mock_generate_sas, authenticated_client, test_video):
         """Test uploading a webcam recording when SAS URL generation fails."""
         mock_generate_sas.side_effect = Exception("SAS generation error")
@@ -672,7 +672,7 @@ class TestPingAndHealthEndpoints:
         assert 'status' in body
         assert 'db' in body
         assert 'firebase' in body
-        assert 'azure' in body
+        assert 'storage' in body
         assert 'huggingface' in body
 
     def test_ping_with_browser_accept_header(self, api_client):

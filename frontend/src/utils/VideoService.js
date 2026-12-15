@@ -736,27 +736,26 @@ class VideoService {
   }
 
   /**
-   * Upload a file to Azure Blob Storage
-   * @param {string} sasUrl - SAS URL for upload
+   * Upload a file directly to object storage
+   * @param {string} uploadUrl - Presigned URL for upload
    * @param {File} file - File to upload
    * @param {Function} progressCallback - Progress callback
    * @returns {Promise} Upload completion promise
    */
-  static async uploadFileToBlob(sasUrl, file, progressCallback = null) {
+  static async uploadFileToBlob(uploadUrl, file, progressCallback = null) {
     return new Promise((resolve, reject) => {
-      if (!sasUrl || !file) {
-        reject(new Error('SAS URL and File object are required for blob upload.'));
+      if (!uploadUrl || !file) {
+        reject(new Error('Upload URL and File object are required for blob upload.'));
         return;
       }
 
       try {
-        console.log(`Starting direct upload to Azure: ${file.name} (${file.type})`);
+        console.log(`Starting direct upload to storage: ${file.name} (${file.type})`);
 
         const xhr = new XMLHttpRequest();
-        xhr.open('PUT', sasUrl, true);
+        xhr.open('PUT', uploadUrl, true);
 
-        xhr.setRequestHeader('x-ms-blob-type', 'BlockBlob');
-        xhr.setRequestHeader('Content-Type', file.type);
+        xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
 
         if (progressCallback && typeof progressCallback === 'function') {
           xhr.upload.onprogress = (event) => {
@@ -769,11 +768,11 @@ class VideoService {
 
         xhr.onload = () => {
           if (xhr.status >= 200 && xhr.status < 300) {
-            console.log(`Successfully uploaded ${file.name} to Azure. Status: ${xhr.status}`);
+            console.log(`Successfully uploaded ${file.name} to storage. Status: ${xhr.status}`);
             resolve();
           } else {
-            console.error(`Azure upload failed for ${file.name}. Status: ${xhr.status} ${xhr.statusText}`);
-            console.error('Azure Response Text:', xhr.responseText);
+            console.error(`Storage upload failed for ${file.name}. Status: ${xhr.status} ${xhr.statusText}`);
+            console.error('Storage response text:', xhr.responseText);
             let errorMessage = `Upload failed with status: ${xhr.status}`;
             if (xhr.responseText) {
               const detailRegex = /<Detail>(.*?)<\/Detail>/i;
@@ -794,9 +793,12 @@ class VideoService {
         };
 
         xhr.onerror = (e) => {
-          console.error('Network error during Azure upload:', e);
-          reject(new Error('Network error occurred during file upload to Azure.'));
+          console.error('Network error during storage upload:', e);
+          reject(new Error('Network error occurred during file upload.'));
         };
+
+        xhr.onabort = () => reject(new Error('File upload was aborted.'));
+        xhr.ontimeout = () => reject(new Error('File upload timed out.'));
 
         xhr.send(file);
 

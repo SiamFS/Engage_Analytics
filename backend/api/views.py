@@ -50,6 +50,7 @@ from api.serializers import (
     UploadRequestCreateSerializer,
 )
 from api.services import (
+    StorageService,
     PointsService,
     VideoUploadService,
     WebcamUploadService,
@@ -433,6 +434,11 @@ class UploadVideoView(generics.CreateAPIView):
                 thumbnail_upload_url,
                 thumbnail_view_url,
             ) = VideoUploadService.prepare_video_upload(filename)
+            if not video_upload_url or not thumbnail_upload_url:
+                return Response(
+                    {"error": "Upload service is temporarily unavailable. Please try again later."},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
 
             VideoUploadService.save_video_metadata(
                 serializer, self.request.user, video_view_url, thumbnail_view_url
@@ -444,7 +450,7 @@ class UploadVideoView(generics.CreateAPIView):
                 {
                     "video_upload_url": video_upload_url,
                     "thumbnail_upload_url": thumbnail_upload_url,
-                    "message": "SAS tokens generated successfully",
+                    "message": "Upload URLs generated successfully",
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -470,7 +476,7 @@ class WebcamUploadView(generics.CreateAPIView):
         try:
             upload_url, view_url = WebcamUploadService.prepare_webcam_upload(filename)
             if not upload_url:
-                logger.error("WebcamUploadService.prepare_webcam_upload returned None — Azure may not be configured")
+                logger.error("WebcamUploadService.prepare_webcam_upload returned None — storage may not be configured")
                 return Response(
                     {"error": "Upload service is temporarily unavailable. Please try again later."},
                     status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -650,7 +656,9 @@ class WebcamUploadCompleteView(generics.GenericAPIView):
                 {"error": "Video not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
-        recording = WebcamUploadService.mark_upload_complete(recording_id, request.user)
+        recording = WebcamUploadService.mark_upload_complete(
+            recording_id, request.user, video_id
+        )
         if not recording:
             return Response(
                 {"error": "Recording not found"}, status=status.HTTP_404_NOT_FOUND
@@ -955,7 +963,7 @@ class HealthCheckView(APIView):
         except Exception:
             checks["firebase"] = False
 
-        checks["azure"] = bool(settings.AZURE_STORAGE_ACCOUNT_NAME and settings.AZURE_STORAGE_ACCOUNT_KEY)
+        checks["storage"] = StorageService.is_configured()
         checks["huggingface"] = bool(settings.HF_API_TOKEN)
 
         all_ok = all(checks.values())

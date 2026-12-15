@@ -83,7 +83,7 @@ This project uses a **Django REST API backend** and a **React (Vite + TailwindCS
 ## 🧑‍💻 Developer Notes
 
 - Secrets should **never** be committed – use `.env`.
-- For Azure, Firebase, or SonarQube-related logic, refer to example files or documentation.
+- For Backblaze B2, Firebase, or SonarQube-related logic, refer to example files or documentation.
 - Update your dev log in `dev-log/` if you're logging daily work.
 
 ---
