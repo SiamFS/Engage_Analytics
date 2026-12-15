@@ -1,10 +1,14 @@
-import React, { useId } from 'react';
+import { useId } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
 import { ErrorMessage } from '../../common/ErrorMessage/ErrorMessage';
 import AuthForm from '../Authcommon/AuthForm';
 import { FormInput, PasswordInput, SubmitButton } from '../Authcommon/FormElements';
 import { useLoginForm, useGoogleAuth } from '../Authcommon/useAuth';
+
+const DEMO_EMAIL = import.meta.env.VITE_DEMO_ADMIN_EMAIL;
+const DEMO_PASSWORD = import.meta.env.VITE_DEMO_ADMIN_PASSWORD;
+const hasDemoAdmin = Boolean(DEMO_EMAIL && DEMO_PASSWORD);
 
 const Login = () => { 
   const {
@@ -26,6 +30,11 @@ const Login = () => {
     setCachedGoogleAccount,
     handleGoogleLogin
   } = useGoogleAuth();
+
+  const fillDemoAdmin = () => {
+    setEmail(DEMO_EMAIL);
+    setPassword(DEMO_PASSWORD);
+  };
 
   const emailId = useId();
   const passwordId = useId();
@@ -91,24 +100,19 @@ const Login = () => {
         />
       </form>
 
-      <div className="mt-4 pt-3 border-t border-elevated-border">
-        <details className="group" open>
-          <summary className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-yellow-400 bg-yellow-500/10 border border-yellow-500/20 rounded-full cursor-pointer hover:bg-yellow-500/20 transition-colors select-none">
+      {hasDemoAdmin && (
+        <div className="mt-4 pt-3 border-t border-elevated-border">
+          <button
+            type="button"
+            onClick={fillDemoAdmin}
+            disabled={loading || googleLoading}
+            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-yellow-400 bg-yellow-500/10 border border-yellow-500/20 rounded-full hover:bg-yellow-500/20 transition-colors disabled:opacity-50"
+          >
             <span className="w-1.5 h-1.5 rounded-full bg-yellow-400 inline-block" />
-            Demo Admin Access
-          </summary>
-          <div className="mt-3 p-3 bg-surface-600 border border-elevated-border rounded-lg text-xs space-y-1.5">
-            <div className="flex items-center gap-2">
-              <span className="text-gray-500 w-16 shrink-0">Email</span>
-              <code className="text-gray-200 select-all bg-surface px-2 py-0.5 rounded text-xs break-all">siamferdoustest@gmail.com</code>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-gray-500 w-16 shrink-0">Password</span>
-              <code className="text-gray-200 select-all bg-surface px-2 py-0.5 rounded text-xs break-all">Admin@123</code>
-            </div>
-          </div>
-        </details>
-      </div>
+            Fill demo admin
+          </button>
+        </div>
+      )}
     </AuthForm>
   );
 };

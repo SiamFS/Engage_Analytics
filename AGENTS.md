@@ -242,6 +242,9 @@ Frontend:
   dict construction and the frontend consumption site. Prefer DRF serializers
   over manual dict construction for new endpoints.
 
+- The "Fill demo admin" button on the login page shows only when `VITE_DEMO_ADMIN_EMAIL` and
+  `VITE_DEMO_ADMIN_PASSWORD` are set. Vite puts both in the public bundle: testing only.
+
 ## Pagination conventions
 - **Backend**: Use `safe_int_param(limit, default, 1, max)` + `safe_int_param(offset, 0, 0)` for list views that need pagination. Slice with `qs[offset:offset+limit]`. All unbounded list views now accept `limit`/`offset` params: `VideoFeedView`, `VideoManagementView`, `WebcamRecordingsView`, `VideoSearchView`.
 - **Frontend**: `getVideoFeed` loads all pages of 100, `getVideoEmotionRecordings` loads 20 at a time. The Video.jsx page uses client-side `slice()` pagination (`12 VIDEOS_PER_PAGE`). Admin list pages fetch all data at once.
@@ -261,7 +264,8 @@ Frontend:
 - `uploadComplete` state keeps overlay visible after upload succeeds (instead of dismissing it).
 - Error state also keeps overlay visible until "Continue" or "Retry".
 - "Continue" closes the overlay and calls `onUploadFlowDone`, which opens the survey when
-  `GET /api/feedback/pending/?video=<id>` answers `can_submit: true`.
+  `GET /api/feedback/pending/?video=<id>` answers `can_submit: true`. It opens for every unanswered ad. The uploader can answer for their own
+  ad, but earns 0 points and is left out of survey analytics.
 - `CheckCircle` icon imported from lucide-react for success display.
 - `pendingSegmentsRef` stores the recorded parts so they can be retried on failure.
 - Error overlay shows the actual `error.message` from the catch block (not a generic message).
