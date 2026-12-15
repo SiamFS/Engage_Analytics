@@ -28,7 +28,6 @@ from api.serializers import (
     UploadRequestActionSerializer,
 )
 from api.permissions import IsAdmin
-from api.services.azure_storage_service import AzureStorageService
 from api.services.cache_service import CacheService
 from api.services.emotion_analysis_service import EmotionAnalysisService
 from api.services.notification_service import NotificationService
@@ -248,10 +247,6 @@ class DeleteWebcamRecordingView(generics.DestroyAPIView):
         recording = self.get_object()
         recording_id = recording.id
         video_id = recording.video_id
-
-        AzureStorageService.delete_blob_from_url(recording.recording_url)
-        if recording.thumbnail_url:
-            AzureStorageService.delete_blob_from_url(recording.thumbnail_url)
 
         recording.delete()
 

@@ -1,6 +1,6 @@
 import logging
-from django.db.models import Count, Avg, Q
-from django.utils import timezone
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
 
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
@@ -11,12 +11,11 @@ from api.serializers import (
     SurveyQuestionSerializer,
     FeedbackResponseSerializer,
     FeedbackSubmitSerializer,
-    FeedbackAnalyticsSerializer,
+    QuestionOrderSerializer,
 )
 from api.permissions import IsAdmin
-from api.utils import safe_int_param
-from api.services.points_service import PointsService
-from api.services.notification_service import NotificationService
+from api.services import FeedbackService
+from api.utils import optional_int_param, safe_int_param
 
 logger = logging.getLogger(__name__)
 
@@ -76,14 +75,10 @@ class AdminSurveyReorderView(generics.GenericAPIView):
     permission_classes = [IsAuthenticated, IsAdmin]
 
     def post(self, request):
-        order_data = request.data.get("order", [])
-        if not isinstance(order_data, list):
-            return Response({"error": "order must be a list of {id, order} objects"}, status=400)
-        for item in order_data:
-            qid = item.get("id")
-            orderval = item.get("order")
-            if qid and orderval is not None:
-                SurveyQuestion.objects.filter(id=qid).update(order=orderval)
+        serializer = QuestionOrderSerializer(data=request.data.get("order", []), many=True)
+        serializer.is_valid(raise_exception=True)
+        for item in serializer.validated_data:
+            SurveyQuestion.objects.filter(id=item["id"]).update(order=item["order"])
         return Response({"message": "Order updated"})
 
 
@@ -96,57 +91,15 @@ class SubmitFeedbackView(generics.CreateAPIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        video = None
-        if data.get("video"):
-            try:
-                video = Video.objects.get(id=data["video"])
-            except Video.DoesNotExist:
-                pass
+        video = get_object_or_404(Video, id=data["video"])
+        if not video.is_viewable_by(request.user):
+            return Response({"error": "This video is not available."}, status=status.HTTP_403_FORBIDDEN)
 
-        existing = FeedbackResponse.objects.filter(
-            user=request.user, video=video
-        ).first()
-        if existing:
-            existing.responses = data.get("responses", {})
-            existing.rating = data.get("rating")
-            existing.is_anonymous = data.get("is_anonymous", False)
-            existing.is_bug_report = data.get("is_bug_report", False)
-            existing.consent_to_improve = data.get("consent_to_improve", False)
-            existing.source = data.get("source", "post_analysis")
-            existing.completed_at = timezone.now()
-            existing.save()
-            out = FeedbackResponseSerializer(existing, context={"request": request})
-            return Response(out.data)
-
-        feedback = FeedbackResponse.objects.create(
-            user=request.user,
-            video=video,
-            responses=data.get("responses", {}),
-            rating=data.get("rating"),
-            is_anonymous=data.get("is_anonymous", False),
-            is_bug_report=data.get("is_bug_report", False),
-            consent_to_improve=data.get("consent_to_improve", False),
-            source=data.get("source", "post_analysis"),
-            completed_at=timezone.now(),
-        )
-
-        profile, points_awarded = PointsService.award_points_for_feedback(request.user)
-
-        NotificationService.notify_admins(
-            notification_type="feedback_submitted",
-            title="New ad feedback submitted",
-            message=f"A user submitted feedback for \"{video.title if video else 'a video'}\".",
-            data={"feedback_id": feedback.id, "rating": data.get("rating")},
-        )
-
+        feedback, created, points = FeedbackService.submit(request.user, video, data)
         out = FeedbackResponseSerializer(feedback, context={"request": request})
         return Response(
-            {
-                **out.data,
-                "points_awarded": points_awarded,
-                "total_points": profile.points,
-            },
-            status=status.HTTP_201_CREATED,
+            {**out.data, "points_awarded": points},
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 
 
@@ -154,11 +107,15 @@ class FeedbackPendingCheckView(generics.GenericAPIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        video_id = request.query_params.get("video")
-        qs = FeedbackResponse.objects.filter(user=request.user)
-        if video_id:
-            qs = qs.filter(video_id=video_id)
-        return Response({"has_feedback": qs.exists()})
+        video_id = optional_int_param(request, "video")
+        video = Video.objects.filter(id=video_id).first() if video_id else None
+        if video_id and not video:
+            return Response({"has_feedback": False, "can_submit": False, "points": 0})
+        return Response({
+            "has_feedback": FeedbackService.has_submitted_feedback(request.user, video),
+            "can_submit": bool(video) and FeedbackService.can_submit(request.user, video),
+            "points": FeedbackService.points_for(request.user, video) if video else 0,
+        })
 
 
 class UserFeedbackHistoryView(generics.ListAPIView):
@@ -182,20 +139,22 @@ class AdminFeedbackListView(generics.GenericAPIView):
     def get(self, request):
         qs = FeedbackResponse.objects.select_related("user", "video").all()
 
-        user_id = request.query_params.get("user_id")
-        video_id = request.query_params.get("video_id")
-        rating = request.query_params.get("rating")
+        user_id = optional_int_param(request, "user_id")
+        video_id = optional_int_param(request, "video_id")
+        rating = optional_int_param(request, "rating")
         search = request.query_params.get("search")
 
+        if request.query_params.get("is_bug_report") == "true":
+            qs = qs.filter(is_bug_report=True)
         if user_id:
-            qs = qs.filter(user_id=user_id)
+            qs = qs.filter(user_id=user_id, is_anonymous=False)
         if video_id:
             qs = qs.filter(video_id=video_id)
         if rating:
             qs = qs.filter(rating=rating)
         if search:
             qs = qs.filter(
-                Q(user__email__icontains=search)
+                Q(user__email__icontains=search, is_anonymous=False)
                 | Q(responses__icontains=search)
             )
 
@@ -235,10 +194,8 @@ class FeedbackAnalyticsView(generics.GenericAPIView):
     permission_classes = [IsAuthenticated, IsAdmin]
 
     def get(self, request):
-        from api.services.feedback_service import FeedbackService
-
         data = FeedbackService.calculate_analytics()
-        base = FeedbackResponse.objects.all()
+        base = FeedbackService.counted_responses()
         total = base.count()
         consent_count = base.filter(consent_to_improve=True).count()
         data["consent_rate"] = round(consent_count / total * 100, 1) if total else 0.0

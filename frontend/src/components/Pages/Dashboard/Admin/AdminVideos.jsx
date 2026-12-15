@@ -148,6 +148,9 @@ const AdminVideos = () => {
                       </td>
                       <td className="px-5 py-3 text-white font-medium truncate max-w-[200px]">
                         {video.title}
+                        {video.upload_status === 'pending' && (
+                          <span className="block text-xs font-normal text-yellow-400">Upload not finished</span>
+                        )}
                       </td>
                       <td className="px-5 py-3 text-gray-400 hidden md:table-cell">
                         {video.uploader?.email || 'Unknown'}

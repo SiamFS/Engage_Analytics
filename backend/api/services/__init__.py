@@ -2,9 +2,11 @@ from api.services.video_view_service import VideoViewService
 from api.services.video_like_service import VideoLikeService
 from api.services.video_share_service import VideoShareService
 from api.services.points_service import PointsService
-from api.services.azure_storage_service import AzureStorageService
+from api.services.storage_service import StorageService
 from api.services.video_upload_service import VideoUploadService
+from api.services.multipart_upload_service import MultipartUploadService
 from api.services.webcam_upload_service import WebcamUploadService
 from api.services.emotion_analysis_service import EmotionAnalysisService
+from api.services.analysis_dispatch_service import AnalysisDispatchService
 from api.services.notification_service import NotificationService
 from api.services.feedback_service import FeedbackService

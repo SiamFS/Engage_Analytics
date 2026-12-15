@@ -588,13 +588,12 @@ class TestUserPointsView:
 
 @pytest.mark.django_db
 class TestWebcamUploadView:
-    @patch('api.services.AzureStorageService.generate_sas_url', autospec=True)
+    @patch('api.services.StorageService.generate_presigned_url', autospec=True)
     @patch('api.services.PointsService.award_points_for_webcam_upload', autospec=True)
     def test_webcam_upload_success(self, mock_award_points, mock_generate_sas, authenticated_client, test_video, test_user, viewer_profile):
         """Test successfully generating webcam upload URL and awarding points."""
         mock_generate_sas.side_effect = [
             'http://mockstorage.com/upload?sas=upload_token', # Upload URL
-            'http://mockstorage.com/view?sas=view_token'      # View URL
         ]
         # Mock PointsService return value
         viewer_profile.points = 5 # Simulate points being added
@@ -608,7 +607,7 @@ class TestWebcamUploadView:
         assert 'upload_url' in response.data
         assert 'recording_id' in response.data
         assert response.data['message'] == 'Successfully generated upload link.'
-        assert mock_generate_sas.call_count == 2
+        assert mock_generate_sas.call_count == 1
         mock_award_points.assert_not_called()
         assert WebcamRecording.objects.filter(video=test_video, recorder=test_user).exists()
 
@@ -629,7 +628,7 @@ class TestWebcamUploadView:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    @patch('api.services.AzureStorageService.generate_sas_url', autospec=True)
+    @patch('api.services.StorageService.generate_presigned_url', autospec=True)
     def test_webcam_upload_sas_generation_fails(self, mock_generate_sas, authenticated_client, test_video):
         """Test uploading a webcam recording when SAS URL generation fails."""
         mock_generate_sas.side_effect = Exception("SAS generation error")
@@ -672,8 +671,7 @@ class TestPingAndHealthEndpoints:
         assert 'status' in body
         assert 'db' in body
         assert 'firebase' in body
-        assert 'azure' in body
-        assert 'huggingface' in body
+        assert 'storage' in body
 
     def test_ping_with_browser_accept_header(self, api_client):
         response = api_client.get(

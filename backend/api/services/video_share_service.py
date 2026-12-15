@@ -12,7 +12,7 @@ class VideoShareService:
 
     @staticmethod
     def _is_shareable(video):
-        return video.visibility != "private"
+        return video.visibility != "private" and video.upload_status == "completed"
 
     @classmethod
     def create_share(cls, video_id, user):

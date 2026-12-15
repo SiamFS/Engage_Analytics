@@ -1,4 +1,6 @@
 import uuid
+from math import isfinite
+
 from django.conf import settings
 
 from rest_framework import serializers
@@ -21,9 +23,15 @@ from api.models import (
     UploadRequest,
     UploadRequestStatusLog,
 )
+from api.services.multipart_upload_service import (
+    ALLOWED_VIDEO_TYPES,
+    MAX_PARTS_PER_REQUEST,
+    MAX_VIDEO_SIZE,
+)
+from api.services.storage_service import StorageService
 
 class FilenameSerializer(serializers.Serializer):
-    filename = serializers.CharField(required=True)
+    filename = serializers.CharField(required=True, max_length=200)
 
 class UserSearchSerializer(serializers.Serializer):
     email = serializers.EmailField(required=True)
@@ -53,11 +61,34 @@ class OnboardingSerializer(serializers.ModelSerializer):
         read_only_fields = ["onboarding_completed"]
 
 
+class VideoLinksMixin(serializers.Serializer):
+    video_url = serializers.SerializerMethodField()
+    thumbnail_url = serializers.SerializerMethodField()
+
+    def get_video_url(self, obj):
+        return StorageService.video_view_url(obj.video_url)
+
+    def get_thumbnail_url(self, obj):
+        return StorageService.video_view_url(obj.thumbnail_url)
+
+
 class UserBasicSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ["id", "email", "first_name", "last_name", "role"]
         read_only_fields = fields
+
+
+class UploaderSerializer(UserBasicSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        viewer = getattr(self.context.get("request"), "user", None)
+        is_allowed = viewer and viewer.is_authenticated and (
+            viewer.role == "admin" or viewer.pk == instance.pk
+        )
+        if not is_allowed:
+            data.pop("email")
+        return data
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -75,15 +106,15 @@ class UserSerializer(serializers.ModelSerializer):
             "photo_url",
             "devices",
         ]
-        read_only_fields = ["firebase_uid", "is_active", "date_joined", "role"]
+        read_only_fields = ["email", "firebase_uid", "is_active", "date_joined", "role"]
 
 
 class AdminActionSerializer(serializers.Serializer):
     user_id = serializers.IntegerField(required=True)
 
 
-class VideoSerializer(serializers.ModelSerializer):
-    uploader = UserBasicSerializer(read_only=True)
+class VideoSerializer(VideoLinksMixin, serializers.ModelSerializer):
+    uploader = UploaderSerializer(read_only=True)
 
     class Meta:
         model = Video
@@ -102,9 +133,11 @@ class VideoSerializer(serializers.ModelSerializer):
             "duration",
             "view_limit",
             "auto_private_after",
+            "upload_status",
         ]
         read_only_fields = [
             "id",
+            "upload_status",
             "upload_date",
             "uploader",
             "video_url",
@@ -116,7 +149,8 @@ class VideoSerializer(serializers.ModelSerializer):
 
 
 class VideoFeedSerializer(serializers.ModelSerializer):
-    uploader = UserBasicSerializer(read_only=True)
+    uploader = UploaderSerializer(read_only=True)
+    thumbnail_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Video
@@ -133,9 +167,25 @@ class VideoFeedSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def get_thumbnail_url(self, obj):
+        return StorageService.video_view_url(obj.thumbnail_url)
 
-class VideoDetailSerializer(serializers.ModelSerializer):
-    uploader = UserBasicSerializer(read_only=True)
+
+class VideoUploadStartSerializer(serializers.Serializer):
+    size = serializers.IntegerField(min_value=1, max_value=MAX_VIDEO_SIZE)
+    content_type = serializers.ChoiceField(choices=ALLOWED_VIDEO_TYPES)
+
+
+class VideoUploadPartsSerializer(serializers.Serializer):
+    part_numbers = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        min_length=1,
+        max_length=MAX_PARTS_PER_REQUEST,
+    )
+
+
+class VideoDetailSerializer(VideoLinksMixin, serializers.ModelSerializer):
+    uploader = UploaderSerializer(read_only=True)
     is_liked = serializers.SerializerMethodField()
     frontend_url = serializers.SerializerMethodField()
 
@@ -161,6 +211,12 @@ class VideoDetailSerializer(serializers.ModelSerializer):
             "frontend_url",
         ]
         read_only_fields = fields
+
+    def get_video_url(self, obj):
+        request = self.context.get("request")
+        if not obj.is_viewable_by(getattr(request, "user", None)):
+            return None
+        return super().get_video_url(obj)
 
     def get_is_liked(self, obj):
         liked_ids = self.context.get("liked_video_ids")
@@ -262,6 +318,8 @@ class WebcamRecordingSerializer(serializers.ModelSerializer):
     recorder = UserBasicSerializer(read_only=True)
     video = VideoFeedSerializer(read_only=True)
     video_id = serializers.IntegerField(read_only=True)
+    recording_url = serializers.SerializerMethodField()
+    thumbnail_url = serializers.SerializerMethodField()
 
     class Meta:
         model = WebcamRecording
@@ -280,6 +338,12 @@ class WebcamRecordingSerializer(serializers.ModelSerializer):
             "analysis_error",
         ]
         read_only_fields = fields
+
+    def get_recording_url(self, obj):
+        return StorageService.recording_view_url(obj.recording_url)
+
+    def get_thumbnail_url(self, obj):
+        return StorageService.recording_view_url(obj.thumbnail_url)
 
 
 class VideoEmotionSummarySerializer(serializers.ModelSerializer):
@@ -394,6 +458,24 @@ class AnalysisRunLogSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class RecordingCompleteSerializer(serializers.Serializer):
+    time_map = serializers.ListField(
+        child=serializers.ListField(
+            child=serializers.FloatField(min_value=0, max_value=86400), min_length=2, max_length=2
+        ),
+        max_length=500,
+        required=False,
+        default=list,
+    )
+
+    def validate_time_map(self, value):
+        if not all(isfinite(number) for pair in value for number in pair):
+            raise serializers.ValidationError("Times must be real numbers.")
+        if value != sorted(value, key=lambda pair: pair[0]):
+            raise serializers.ValidationError("Recording times must go up.")
+        return value
+
+
 class SurveyQuestionSerializer(serializers.ModelSerializer):
     class Meta:
         model = SurveyQuestion
@@ -410,6 +492,20 @@ class SurveyQuestionSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate(self, attrs):
+        kind = attrs.get("question_type", getattr(self.instance, "question_type", None))
+        options = attrs.get("options", getattr(self.instance, "options", []))
+        if kind in ("multiple_choice", "checkbox"):
+            is_list = isinstance(options, list) and options
+            if not is_list or not all(isinstance(o, str) and o.strip() for o in options):
+                raise serializers.ValidationError({"options": "Add at least one option."})
+        return attrs
+
+
+class QuestionOrderSerializer(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1)
+    order = serializers.IntegerField(min_value=0, max_value=100000)
 
 
 class FeedbackResponseSerializer(serializers.ModelSerializer):
@@ -437,10 +533,17 @@ class FeedbackResponseSerializer(serializers.ModelSerializer):
     def get_video_title(self, obj):
         return obj.video.title if obj.video else None
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        viewer = getattr(self.context.get("request"), "user", None)
+        if instance.is_anonymous and getattr(viewer, "pk", None) != instance.user_id:
+            data["user"] = None
+        return data
+
 
 class FeedbackSubmitSerializer(serializers.Serializer):
-    video = serializers.IntegerField(required=False, allow_null=True)
-    responses = serializers.JSONField(default=dict)
+    video = serializers.IntegerField(min_value=1)
+    responses = serializers.DictField()
     rating = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=5)
     is_anonymous = serializers.BooleanField(default=False)
     is_bug_report = serializers.BooleanField(default=False)

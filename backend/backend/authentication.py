@@ -1,6 +1,6 @@
 import logging
 import threading
-from django.db import models as db_models
+from django.db import close_old_connections
 from rest_framework import authentication
 from rest_framework import exceptions
 from firebase_admin import auth
@@ -18,7 +18,8 @@ class FirebaseAuthentication(authentication.BaseAuthentication):
         try:
             decoded_token = self._verify_token(token)
             sign_in_provider = decoded_token.get("firebase", {}).get("sign_in_provider", "")
-            if sign_in_provider not in ("phone", "anonymous") and not decoded_token.get("email_verified", False):
+            may_skip_email = sign_in_provider in ("phone", "anonymous") and not decoded_token.get("email")
+            if not may_skip_email and not decoded_token.get("email_verified", False):
                 raise exceptions.AuthenticationFailed("Email not verified.")
             user = self._get_or_create_user(decoded_token)
             if not user.is_active:
@@ -79,10 +80,9 @@ class FirebaseAuthentication(authentication.BaseAuthentication):
         user_data = self._get_user_data(decoded_token)
         email = user_data["email"]
 
-        user = User.objects.filter(
-            db_models.Q(firebase_uid=uid)
-            | (db_models.Q(email=email) if email else db_models.Q(pk__isnull=True))
-        ).first()
+        user = User.objects.filter(firebase_uid=uid).first()
+        if not user and email:
+            user = User.objects.filter(email=email).first()
 
         if user:
             is_existing_by_uid = user.firebase_uid == uid
@@ -96,7 +96,8 @@ class FirebaseAuthentication(authentication.BaseAuthentication):
                 user.photo_url = user_data["photo_url"]
                 update_fields.append("photo_url")
 
-            if is_existing_by_uid and user_data["email"] and user.email != user_data["email"]:
+            email_changed = is_existing_by_uid and email and user.email != email
+            if email_changed and not User.objects.filter(email=email).exists():
                 user.email = user_data["email"]
                 update_fields.append("email")
 
@@ -135,3 +136,5 @@ class FirebaseAuthentication(authentication.BaseAuthentication):
             )
         except Exception:
             logger.exception("Failed to notify admins of new user registration")
+        finally:
+            close_old_connections()

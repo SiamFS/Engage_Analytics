@@ -58,8 +58,10 @@ class CacheService:
 
     @classmethod
     def cached_feed(cls, limit, offset, qs_factory):
-        key = make_cache_key("feed", limit, offset) if limit else "feed:public"
-        return cls.get_or_set(key, CACHE_TTL_FEED, lambda: list(qs_factory()), prefix="feed")
+        key = make_cache_key("feed", limit, offset)
+        return cls.get_or_set(
+            key, CACHE_TTL_FEED, lambda: list(qs_factory()[offset:offset + limit]), prefix="feed"
+        )
 
     @classmethod
     def cached_featured(cls, limit, qs_factory):

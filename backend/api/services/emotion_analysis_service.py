@@ -1,8 +1,8 @@
 import logging
-import tempfile
-import time
+import os
 from datetime import timedelta
-from typing import List, Dict, Optional, Tuple
+from functools import lru_cache
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from django.conf import settings
 from django.db import transaction
@@ -14,31 +14,38 @@ from api.models import (
     VideoEmotionSummary,
     AnalysisRunLog,
     EMOTION_CLASSES,
-    User,
+    Video,
 )
 from api.services.webcam_upload_service import WebcamUploadService
 from api.services.notification_service import NotificationService
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_EMOTION_MODEL = "trpakov/vit-face-expression"
 MAX_FRAMES = 600
-MAX_BACKOFF = 60
+MAX_ATTEMPTS = 3
+MIN_CONFIDENCE = 0.4
+FACE_MARGIN = 0.2
+FULL_RANGE, CLOSE_RANGE = 1, 0
+FACE_MODELS = ((FULL_RANGE, 0.5), (CLOSE_RANGE, 0.75))
+Box = Tuple[int, int, int, int]
 CANONICAL = {e.lower(): e for e in EMOTION_CLASSES}
 
 
 class EmotionAnalysisService:
     @classmethod
-    def run(cls, trigger: str = "cron", video_id: int = None) -> AnalysisRunLog:
-        statuses = ["pending", "failed"] if trigger == "manual" else ["pending"]
-
-        run_log = AnalysisRunLog.objects.create(trigger=trigger, status="running", total=0)
+    def run(
+        cls, trigger: str = "cron", video_id: int = None, run_log_id: int = None
+    ) -> AnalysisRunLog:
+        run_log = AnalysisRunLog.objects.filter(id=run_log_id).first() if run_log_id else None
+        if run_log is None:
+            run_log = AnalysisRunLog.objects.create(trigger=trigger, status="running", total=0)
         affected_videos = set()
         completed_count = 0
         failed_count = 0
 
         try:
-            candidates = cls._claim_recordings(statuses, video_id=video_id)
+            cls._load_model()
+            candidates = cls._claim_recordings(trigger, video_id=video_id)
 
             run_log.total = len(candidates)
             run_log.save(update_fields=["total"])
@@ -46,20 +53,14 @@ class EmotionAnalysisService:
             processed = 0
             for recording in candidates:
                 try:
-                    cls._process_recording(recording)
+                    face_count = cls._process_recording(recording)
                     recording.analysis_status = "completed"
                     recording.analysis_error = None
                     recording.save(update_fields=["analysis_status", "analysis_error"])
                     affected_videos.add(recording.video_id)
                     completed_count += 1
 
-                    NotificationService.create_notification(
-                        recipient=recording.recorder,
-                        notification_type="recording_analyzed",
-                        title="Your recording has been analyzed",
-                        message=f"Emotion analysis completed for your recording of \"{recording.video.title}\".",
-                        data={"recording_id": recording.id, "video_id": recording.video_id},
-                    )
+                    cls._notify_viewer(recording, face_count)
                 except Exception as exc:
                     logger.error(
                         f"Emotion analysis failed for recording {recording.id}: {exc}",
@@ -94,32 +95,46 @@ class EmotionAnalysisService:
 
         return run_log
 
+    @staticmethod
+    def _notify_viewer(recording: WebcamRecording, face_count: int) -> None:
+        title = "Your recording has been analyzed"
+        message = f"Emotion analysis completed for your recording of \"{recording.video.title}\"."
+        if face_count == 0:
+            title = "We could not see your face"
+            message = (
+                f"Your recording of \"{recording.video.title}\" had no visible face. "
+                "Next time, face the camera in good light."
+            )
+        NotificationService.create_notification(
+            recipient=recording.recorder,
+            notification_type="recording_analyzed",
+            title=title,
+            message=message,
+            data={"recording_id": recording.id, "video_id": recording.video_id},
+        )
+
     @classmethod
-    def _claim_recordings(cls, statuses: List[str], video_id: int = None) -> List[WebcamRecording]:
+    def _claim_recordings(cls, trigger: str, video_id: int = None) -> List[WebcamRecording]:
         with transaction.atomic():
+            uploaded = WebcamRecording.objects.filter(upload_status="completed")
             stale = timezone.now() - timedelta(minutes=60)
-            orphaned = WebcamRecording.objects.select_for_update(skip_locked=True).filter(
-                upload_status="completed",
-                analysis_status="processing",
-                analysis_started_at__lt=stale,
-            )
-            if orphaned.exists():
-                orphaned.update(analysis_status="pending", analysis_started_at=None)
+            orphaned = uploaded.filter(analysis_status="processing", analysis_started_at__lt=stale)
+            orphaned.update(analysis_status="pending", analysis_started_at=None)
 
-            base_qs = WebcamRecording.objects.select_for_update(skip_locked=True).filter(
-                upload_status="completed", analysis_status__in=statuses
-            )
+            waiting = uploaded.filter(analysis_status__in=["pending", "failed"])
+            if trigger != "manual":
+                waiting.filter(analysis_status="pending", analysis_attempts__gte=MAX_ATTEMPTS).update(
+                    analysis_status="failed", analysis_error="Max retry attempts exceeded"
+                )
+                waiting = waiting.filter(analysis_attempts__lt=MAX_ATTEMPTS)
             if video_id is not None:
-                base_qs = base_qs.filter(video_id=video_id)
+                waiting = waiting.filter(video_id=video_id)
 
-            candidates = list(base_qs)
+            candidates = list(
+                waiting.select_for_update(skip_locked=True, of=("self",)).select_related("video", "recorder")
+            )
             now = timezone.now()
             for recording in candidates:
-                if recording.analysis_attempts >= 3:
-                    recording.analysis_status = "failed"
-                    recording.analysis_error = "Max retry attempts exceeded"
-                    recording.analysis_started_at = now
-                    continue
                 recording.analysis_attempts += 1
                 recording.analysis_status = "processing"
                 recording.analysis_started_at = now
@@ -130,51 +145,20 @@ class EmotionAnalysisService:
         return candidates
 
     @classmethod
-    def _process_recording(cls, recording: WebcamRecording) -> None:
-        import os
-
+    def _process_recording(cls, recording: WebcamRecording) -> int:
         video_path = cls._download_recording(recording)
         if not video_path:
             raise ValueError("Recording blob is empty or missing")
 
         try:
             frame_rate = int(getattr(settings, "ANALYSIS_FRAME_RATE", 1) or 1)
-            frames = cls._extract_faces(video_path, frame_rate)
-
-            if not frames:
-                return
-
-            EmotionFrame.objects.filter(recording=recording).delete()
-
-            to_create = []
-            for t_seconds, face_image in frames:
-                raw = cls._classify_face(face_image)
-                emotions = cls._normalize_emotions(raw)
-                dominant = max(emotions, key=emotions.get)
-                to_create.append(
-                    EmotionFrame(
-                        recording=recording,
-                        video=recording.video,
-                        viewer=recording.recorder,
-                        t_seconds=t_seconds,
-                        angry=emotions["angry"],
-                        disgust=emotions["disgust"],
-                        fear=emotions["fear"],
-                        happy=emotions["happy"],
-                        neutral=emotions["neutral"],
-                        sad=emotions["sad"],
-                        surprise=emotions["surprise"],
-                        dominant=dominant,
-                        confidence=emotions[dominant],
-                    )
-                )
-
-            EmotionFrame.objects.bulk_create(to_create, batch_size=100)
-
-            try:
-                WebcamUploadService.generate_thumbnail(recording.id, video_path=video_path)
-            except Exception:
-                logger.warning(f"Thumbnail generation failed for recording {recording.id}")
+            faces = cls._extract_faces(video_path, frame_rate)
+            frames = cls._build_frames(recording, faces)
+            with transaction.atomic():
+                EmotionFrame.objects.filter(recording=recording).delete()
+                EmotionFrame.objects.bulk_create(frames, batch_size=100)
+            WebcamUploadService.generate_thumbnail(recording, video_path)
+            return len(frames)
         finally:
             try:
                 os.unlink(video_path)
@@ -182,10 +166,69 @@ class EmotionAnalysisService:
                 pass
 
     @classmethod
-    def _download_recording(cls, recording: WebcamRecording) -> Optional[str]:
-        from api.services.azure_storage_service import AzureStorageService
+    def _build_frames(cls, recording: WebcamRecording, faces) -> List[EmotionFrame]:
+        frames: Dict[float, EmotionFrame] = {}
+        for recorded_at, face_image in faces:
+            t_seconds = round(cls._ad_time(recording.time_map, recorded_at), 2)
+            if t_seconds in frames:
+                continue
+            emotions = cls._normalize_emotions(cls._classify_face(face_image))
+            dominant = max(emotions, key=emotions.get)
+            frames[t_seconds] = EmotionFrame(
+                recording=recording,
+                video=recording.video,
+                viewer=recording.recorder,
+                t_seconds=t_seconds,
+                dominant=dominant,
+                confidence=emotions[dominant],
+                **emotions,
+            )
+        return list(frames.values())
 
-        return AzureStorageService.download_blob_to_tempfile(recording.recording_url)
+    @staticmethod
+    def _ad_time(time_map: List[List[float]], recorded_at: float) -> float:
+        ad_time = recorded_at
+        for recorded, ad in time_map or []:
+            if recorded > recorded_at:
+                break
+            ad_time = ad + (recorded_at - recorded)
+        return max(0.0, ad_time)
+
+    @classmethod
+    def _download_recording(cls, recording: WebcamRecording) -> Optional[str]:
+        from api.services.storage_service import StorageService
+
+        return StorageService.download_blob_to_tempfile(recording.recording_url)
+
+    @staticmethod
+    def _read_frames(video_path: str, frame_rate: int) -> Iterator[Tuple[float, object]]:
+        import cv2
+
+        cap = cv2.VideoCapture(video_path)
+        try:
+            if not cap.isOpened():
+                raise ValueError("Unable to open recording for decoding")
+
+            reported_fps = cap.get(cv2.CAP_PROP_FPS) or 0
+            fallback_fps = reported_fps if 0 < reported_fps <= 240 else 30
+            max_frames = int(getattr(settings, "ANALYSIS_MAX_FRAMES", MAX_FRAMES) or MAX_FRAMES)
+            index = 0
+            kept = 0
+            while kept < max_frames and cap.grab():
+                position = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+                seconds = position if position > 0 else index / fallback_fps
+                index += 1
+                if seconds * frame_rate < kept:
+                    continue
+                ok, frame = cap.retrieve()
+                if not ok:
+                    continue
+                kept = int(seconds * frame_rate) + 1
+                yield seconds, frame
+            if index == 0:
+                raise ValueError("Recording has no readable frames")
+        finally:
+            cap.release()
 
     @classmethod
     def _extract_faces(
@@ -195,185 +238,90 @@ class EmotionAnalysisService:
         from PIL import Image
 
         results = []
-        cap = cv2.VideoCapture(video_path)
-        if not cap.isOpened():
-            raise ValueError("Unable to open recording for decoding")
-
-        fps = cap.get(cv2.CAP_PROP_FPS) or 0
-        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        src_fps = fps if fps > 0 else frame_rate
-        step = max(1, int(round(src_fps / max(1, frame_rate))))
-        max_frames = int(getattr(settings, "ANALYSIS_MAX_FRAMES", MAX_FRAMES) or MAX_FRAMES)
-
-        frame_idx = 0
-        kept = 0
-        detector = cls._face_detector()
-        while True:
-            if kept >= max_frames:
-                break
-            ret, frame = cap.read()
-            if not ret:
-                break
-            if frame_idx % step == 0:
-                face = cls._crop_largest_face(frame, detector)
-                if face is not None:
-                    rgb = cv2.cvtColor(face, cv2.COLOR_BGR2RGB)
-                    img = Image.fromarray(rgb).resize((224, 224))
-                    t_seconds = round(frame_idx / src_fps, 2)
-                    results.append((t_seconds, img))
-                    kept += 1
-            frame_idx += 1
-            if total and frame_idx >= total:
-                break
-        cap.release()
-
+        previous = None
+        for seconds, frame in cls._read_frames(video_path, frame_rate):
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            face = cls._choose_face(cls._find_faces(rgb), previous)
+            if face is None:
+                continue
+            previous = face
+            results.append((seconds, Image.fromarray(cls._crop_face(rgb, face)).resize((224, 224))))
         return results
 
-    @classmethod
-    def _face_detector(cls):
-        try:
-            import mediapipe as mp
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def _face_detectors() -> tuple:
+        from mediapipe.python.solutions.face_detection import FaceDetection
 
-            return mp.solutions.face_detection.FaceDetection(
-                model_selection=1, min_detection_confidence=0.5
+        return tuple(
+            (FaceDetection(model_selection=model), min_score)
+            for model, min_score in FACE_MODELS
+        )
+
+    @classmethod
+    def _find_faces(cls, rgb) -> List[Box]:
+        for detector, min_score in cls._face_detectors():
+            boxes = cls._face_boxes(detector.process(rgb).detections, rgb.shape, min_score)
+            if boxes:
+                return boxes
+        return []
+
+    @staticmethod
+    def _face_boxes(detections, shape, min_score: float) -> List[Box]:
+        height, width = shape[:2]
+        boxes = []
+        for detection in detections or []:
+            if detection.score[0] < min_score:
+                continue
+            box = detection.location_data.relative_bounding_box
+            face = (
+                int(box.xmin * width),
+                int(box.ymin * height),
+                int(box.width * width),
+                int(box.height * height),
             )
-        except Exception:
+            if face[2] > 0 and face[3] > 0:
+                boxes.append(face)
+        return boxes
+
+    @staticmethod
+    def _choose_face(faces: List[Box], previous: Optional[Box]) -> Optional[Box]:
+        if not faces:
             return None
+        largest = max(faces, key=lambda f: f[2] * f[3])
+        if previous is None:
+            return largest
+
+        def distance(face: Box) -> float:
+            dx = (face[0] + face[2] / 2) - (previous[0] + previous[2] / 2)
+            dy = (face[1] + face[3] / 2) - (previous[1] + previous[3] / 2)
+            return dx * dx + dy * dy
+
+        similar = [f for f in faces if f[2] * f[3] * 2 >= largest[2] * largest[3]]
+        return min(similar, key=distance)
+
+    @staticmethod
+    def _crop_face(frame, face: Box):
+        height, width = frame.shape[:2]
+        x, y, face_width, face_height = face
+        side = int(max(face_width, face_height) * (1 + 2 * FACE_MARGIN))
+        side = max(1, min(side, width, height))
+        left = min(max(0, x + face_width // 2 - side // 2), width - side)
+        top = min(max(0, y + face_height // 2 - side // 2), height - side)
+        return frame[top : top + side, left : left + side]
 
     @classmethod
-    def _crop_largest_face(cls, frame, detector) -> Optional[object]:
-        import cv2
+    def _load_model(cls) -> None:
+        from api.services.emotion_model import load_emotion_model
 
-        h, w = frame.shape[:2]
-        best = None
-        best_area = 0
-
-        if detector is not None:
-            try:
-                import mediapipe as mp
-
-                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                detections = detector.process(rgb)
-                if detections and detections.detections:
-                    for det in detections.detections:
-                        b = det.location_data.relative_bounding_box
-                        x, y, bw, bh = (
-                            int(b.xmin * w),
-                            int(b.ymin * h),
-                            int(b.width * w),
-                            int(b.height * h),
-                        )
-                        area = bw * bh
-                        if area > best_area:
-                            best_area = area
-                            best = (x, y, bw, bh)
-            except Exception:
-                best = None
-
-        if best is None:
-            cascade = cls._haar_cascade()
-            if cascade is not None:
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                found = cascade.detectMultiScale(gray, 1.1, 3)
-                if len(found) > 0:
-                    (x, y, bw, bh) = max(found, key=lambda r: r[2] * r[3])
-                    best = (int(x), int(y), int(bw), int(bh))
-
-        if best is None:
-            return None
-
-        x, y, bw, bh = best
-        x = max(0, x)
-        y = max(0, y)
-        bw = min(bw, w - x)
-        bh = min(bh, h - y)
-        if bw <= 0 or bh <= 0:
-            return None
-        return frame[y : y + bh, x : x + bw]
-
-    _haar = None
-
-    @classmethod
-    def _haar_cascade(cls):
-        if cls._haar is not None:
-            return cls._haar
-        import cv2
-
-        path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-        try:
-            cls._haar = cv2.CascadeClassifier(path)
-        except Exception:
-            cls._haar = None
-        return cls._haar
+        load_emotion_model()
+        cls._face_detectors()
 
     @classmethod
     def _classify_face(cls, face_image) -> List[Dict]:
-        import io
-        import json
-        import requests
+        from api.services.emotion_model import classify_face
 
-        model = getattr(settings, "HF_EMOTION_MODEL", None) or DEFAULT_EMOTION_MODEL
-        token = getattr(settings, "HF_API_TOKEN", None)
-        if not token:
-            raise RuntimeError("HF_API_TOKEN is not configured")
-
-        buf = io.BytesIO()
-        face_image.save(buf, format="PNG")
-        image_bytes = buf.getvalue()
-
-        delay = 1
-        attempt = 0
-        while True:
-            attempt += 1
-            try:
-                resp = requests.post(
-                    f"https://router.huggingface.co/hf-inference/models/{model}",
-                    data=image_bytes,
-                    headers={
-                        "Authorization": f"Bearer {token}",
-                        "Content-Type": "application/octet-stream",
-                    },
-                    timeout=60,
-                )
-
-                if resp.status_code == 200:
-                    try:
-                        body = resp.json()
-                    except json.JSONDecodeError:
-                        raise RuntimeError(f"HF returned invalid JSON: {resp.text[:500]}")
-
-                    if isinstance(body, dict) and "error" in body:
-                        error_msg = str(body.get("error", "")).lower()
-                        if "loading" in error_msg:
-                            estimated = body.get("estimated_time", delay)
-                            wait = min(float(estimated), MAX_BACKOFF)
-                            if attempt <= 10:
-                                time.sleep(wait)
-                                delay = wait * 1.5
-                                continue
-                            raise RuntimeError(f"HF model still loading after {attempt} attempts: {body['error']}")
-                        raise RuntimeError(f"HF returned error: {body['error']}")
-
-                    if not isinstance(body, list) or len(body) == 0:
-                        raise RuntimeError(f"HF returned unexpected response format: {resp.text[:500]}")
-
-                    return body
-
-                resp.raise_for_status()
-
-            except (RuntimeError, requests.RequestException, json.JSONDecodeError) as exc:
-                if isinstance(exc, RuntimeError) and not isinstance(exc, (requests.RequestException, json.JSONDecodeError)):
-                    raise
-                msg = str(exc).lower()
-                is_retryable = (
-                    "429" in msg or "rate" in msg or "timeout" in msg
-                    or "503" in msg or "502" in msg
-                )
-                if is_retryable and attempt <= 6:
-                    time.sleep(min(delay, MAX_BACKOFF))
-                    delay *= 2
-                    continue
-                raise
+        return classify_face(face_image)
 
     @classmethod
     def _normalize_emotions(cls, raw) -> Dict[str, float]:
@@ -387,54 +335,51 @@ class EmotionAnalysisService:
             score = float(item.score if hasattr(item, "score") else item.get("score", 0.0))
             scores[canonical] += score
             total += score
-        if total > 0:
-            scores = {k: min(1.0, max(0.0, v / total)) for k, v in scores.items()}
-        return scores
+        if total <= 0:
+            raise ValueError("The emotion model returned no known emotion")
+        return {k: min(1.0, max(0.0, v / total)) for k, v in scores.items()}
+
+    @staticmethod
+    def _average(rows: List[Dict[str, float]]) -> Dict[str, float]:
+        return {e: sum(row[e] for row in rows) / len(rows) for e in EMOTION_CLASSES}
+
+    @classmethod
+    def _average_per_viewer(cls, rows: List[Dict]) -> Dict[str, float]:
+        by_viewer: Dict[int, List[Dict]] = {}
+        for row in rows:
+            by_viewer.setdefault(row["viewer"], []).append(row)
+        average = cls._average([cls._average(own) for own in by_viewer.values()])
+        return {e: round(value, 4) for e, value in average.items()}
+
+    @classmethod
+    def refresh_summary(cls, video_id: int) -> None:
+        if Video.objects.filter(id=video_id).exists():
+            cls._aggregate_video(video_id)
 
     @classmethod
     def _aggregate_video(cls, video_id: int) -> None:
-        all_data = list(
-            EmotionFrame.objects.filter(video_id=video_id).values(
-                "t_seconds", "recording",
-                "angry", "disgust", "fear", "happy", "neutral", "sad", "surprise",
+        rows = list(
+            EmotionFrame.objects.filter(video_id=video_id, confidence__gte=MIN_CONFIDENCE).values(
+                "t_seconds", "recording", "viewer", *EMOTION_CLASSES
             )
         )
-        if not all_data:
+        if not rows:
             VideoEmotionSummary.objects.filter(video_id=video_id).delete()
             return
 
-        total_frames = len(all_data)
-        distribution = {e: 0.0 for e in EMOTION_CLASSES}
-        buckets: Dict[int, Dict[str, float]] = {}
-        counts: Dict[int, int] = {}
-        seen_recordings: set = set()
-
-        for row in all_data:
-            for e in EMOTION_CLASSES:
-                distribution[e] += row[e]
-            sec = int(round(row["t_seconds"]))
-            if sec not in buckets:
-                buckets[sec] = {e: 0.0 for e in EMOTION_CLASSES}
-                counts[sec] = 0
-            for e in EMOTION_CLASSES:
-                buckets[sec][e] += row[e]
-            counts[sec] += 1
-            seen_recordings.add(row["recording"])
-
-        distribution = {e: round(distribution[e] / total_frames, 4) for e in EMOTION_CLASSES}
-
-        timeline = []
-        for sec in sorted(buckets):
-            entry = {e: round(buckets[sec][e] / counts[sec], 4) for e in EMOTION_CLASSES}
-            entry["t"] = sec
-            timeline.append(entry)
+        by_second: Dict[int, List[Dict]] = {}
+        for row in rows:
+            by_second.setdefault(int(round(row["t_seconds"])), []).append(row)
 
         VideoEmotionSummary.objects.update_or_create(
             video_id=video_id,
             defaults={
-                "distribution": distribution,
-                "timeline": timeline,
-                "total_frames": total_frames,
-                "analyzed_recordings": len(seen_recordings),
+                "distribution": cls._average_per_viewer(rows),
+                "timeline": [
+                    {**cls._average_per_viewer(by_second[second]), "t": second}
+                    for second in sorted(by_second)
+                ],
+                "total_frames": len(rows),
+                "analyzed_recordings": len({row["recording"] for row in rows}),
             },
         )

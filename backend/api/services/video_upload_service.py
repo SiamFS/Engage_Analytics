@@ -3,7 +3,7 @@ from typing import Optional, Tuple
 from django.conf import settings
 from django.utils import timezone
 from api.models import User, Video
-from api.services.azure_storage_service import AzureStorageService
+from api.services.storage_service import StorageService
 
 logger = logging.getLogger(__name__)
 
@@ -13,15 +13,14 @@ class VideoUploadService:
     @staticmethod
     def prepare_video_upload(filename: str) -> tuple[str, str, str, str]:
         """
-        Generates SAS URLs for video and thumbnail uploads and views.
+        Generates presigned URLs for video and thumbnail uploads and views.
         Returns: (video_upload_url, video_view_url, thumbnail_upload_url, thumbnail_view_url)
         """
         try:
-            video_upload_url, video_view_url = AzureStorageService.get_video_urls(
-                filename
-            )
+            key = StorageService.unique_key(filename)
+            video_upload_url, video_view_url = StorageService.get_video_urls(key)
             thumbnail_upload_url, thumbnail_view_url = (
-                AzureStorageService.get_thumbnail_urls(filename)
+                StorageService.get_thumbnail_urls(key)
             )
             return (
                 video_upload_url,
@@ -31,7 +30,7 @@ class VideoUploadService:
             )
         except Exception as e:
             logger.error(
-                f"Failed to generate SAS tokens for video/thumbnail: {str(e)}",
+                f"Failed to generate presigned URLs for video/thumbnail: {str(e)}",
                 exc_info=True,
             )
             return None, None, None, None
@@ -42,10 +41,11 @@ class VideoUploadService:
     ):
         """Saves the video metadata after generating URLs."""
         try:
-            serializer.save(
+            return serializer.save(
                 uploader=uploader,
                 video_url=video_view_url,
                 thumbnail_url=thumbnail_view_url,
+                upload_status="pending",
             )
         except Exception as e:
             logger.error(f"Failed to save video metadata: {str(e)}", exc_info=True)

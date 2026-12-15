@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { Button, Spinner } from 'flowbite-react';
 import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, CameraOff } from 'lucide-react';
 import WebcamRecorder from './WebcamRecorder';
+import { PlaybackGate } from '../../../utils/playbackGate';
 
 const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded, onPlay, videoId, onUploadFlowDone }) => {
   const [isPlaying, setIsPlaying] = useState(false);
@@ -24,6 +25,7 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
   const webcamPermissionRef = useRef(null);
   const faceBlockedRef = useRef(false);
   const playbackStartedRef = useRef(false);
+  const [playbackGate] = useState(() => new PlaybackGate(() => videoRef.current));
   const onEndedRef = useRef(onEnded);
   const onPlayRef = useRef(onPlay);
   const onUploadFlowDoneRef = useRef(onUploadFlowDone);
@@ -76,6 +78,7 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
     const handlePlay = () => {
       setIsPlaying(true);
       isPlayingRef.current = true;
+      playbackGate.markStarted();
       if (!playbackStartedRef.current && onPlayRef.current) {
         playbackStartedRef.current = true;
         onPlayRef.current();
@@ -134,7 +137,7 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
         clearTimeout(controlsTimerRef.current);
       }
     };
-  }, [videoUrl, autoPlay]);
+  }, [videoUrl, autoPlay, playbackGate]);
 
   useEffect(() => {
     const handleBeforeUnload = (e) => {
@@ -148,6 +151,21 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, []);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        playbackGate.unblock('hidden');
+      } else if (webcamPermissionRef.current === 'granted') {
+        playbackGate.block('hidden');
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [playbackGate]);
+
+  const getAdTime = useCallback(() => videoRef.current?.currentTime ?? 0, []);
 
   useEffect(() => {
     setIsLoading(true);
@@ -231,11 +249,12 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
   }, [faceBlocked, isPlaying]);
 
   const handleFaceBlockedChange = (blocked) => {
-    const prev = faceBlockedRef.current;
     faceBlockedRef.current = blocked;
     setFaceBlocked(blocked);
-    if (prev && !blocked && videoRef.current && !videoRef.current.ended) {
-      videoRef.current.play().catch(() => {});
+    if (blocked) {
+      playbackGate.block('face', { startsVideo: true });
+    } else {
+      playbackGate.unblock('face');
     }
   };
 
@@ -313,6 +332,7 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
           isVideoPlaying={isPlaying}
           videoId={videoId}
           videoDuration={duration}
+          getAdTime={getAdTime}
           onPermissionChange={handleWebcamPermissionChange}
           onError={handleRecordingError}
           showControls={showControls}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useContext, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useContext, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import PropTypes from 'prop-types';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -6,12 +6,10 @@ import {
   Modal,
   TextInput,
   Alert,
-  Button as FlowbiteButton,
-  Badge
+  Button as FlowbiteButton
 } from 'flowbite-react';
 import { 
   ThumbsUp, 
-  ThumbsDown,
   Share2, 
   ArrowLeft,
   Calendar,
@@ -24,13 +22,13 @@ import {
   EyeOff,
   BarChart2 as ChartBar,
   User,
-  Clock,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RTooltip, Legend,
 } from 'recharts';
 import VideoService from '../../../utils/VideoService';
+import FeedbackService from '../../../utils/FeedbackService';
 import VideoPlayer from '../../Shared/VideoPlayer/VideoPlayer';
 import { LoadingState, ErrorState } from '../../Shared/VideoLoadingStates/VideoLoadingStates';
 import { AuthContext } from '../../../contexts/AuthProvider/AuthProvider';
@@ -242,7 +240,9 @@ const VideoDetail = () => {
   const [myEmotion, setMyEmotion] = useState(null);
   const [myEmotionLoading, setMyEmotionLoading] = useState(false);
   const [showFeedbackPopup, setShowFeedbackPopup] = useState(false);
-  const feedbackTimerRef = useRef(null);
+  const [surveyPoints, setSurveyPoints] = useState(0);
+  const shownVideoIdRef = useRef(null);
+  shownVideoIdRef.current = loading ? null : video?.id;
   const popupShownRef = useRef(false);
 
   useEffect(() => {
@@ -253,11 +253,6 @@ const VideoDetail = () => {
         setViewRecorded(false);
         setShowFeedbackPopup(false);
         popupShownRef.current = false;
-        if (feedbackTimerRef.current) {
-          clearTimeout(feedbackTimerRef.current);
-          feedbackTimerRef.current = null;
-        }
-        
         const videoDataResult = VideoService.getVideoDetails(id);
         const videoData = await (videoDataResult instanceof Promise ? videoDataResult : Promise.resolve(videoDataResult));
         setVideo(videoData);
@@ -269,8 +264,7 @@ const VideoDetail = () => {
         setLoading(false);
       } catch (error) {
         console.error('Error fetching video details:', error);
-        const errorResponse = error.response || {};
-        const errorStatus = errorResponse.status;
+        const errorStatus = error.status;
         let errorMessage = 'Failed to load video. Please try again later.';
         
         if (errorStatus === 404) {
@@ -315,15 +309,6 @@ const VideoDetail = () => {
       setError('Invalid video ID');
       setLoading(false);
     }
-  }, [id]);
-
-  useEffect(() => {
-    return () => {
-      if (feedbackTimerRef.current) {
-        clearTimeout(feedbackTimerRef.current);
-        feedbackTimerRef.current = null;
-      }
-    };
   }, [id]);
 
   const handleBack = () => {
@@ -393,15 +378,18 @@ const VideoDetail = () => {
     popupShownRef.current = false;
   };
 
-  const handleUploadFlowDone = () => {
-    if (feedbackTimerRef.current) {
-      clearTimeout(feedbackTimerRef.current);
-      feedbackTimerRef.current = null;
+  const handleUploadFlowDone = async () => {
+    const pk = video?.id;
+    if (popupShownRef.current || !user || !pk) return;
+    popupShownRef.current = true;
+
+    const survey = await FeedbackService.getSurveyStatus(pk).catch(() => null);
+    if (!survey?.can_submit || shownVideoIdRef.current !== pk) return;
+    setSurveyPoints(survey.points);
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {});
     }
-    if (!popupShownRef.current) {
-      popupShownRef.current = true;
-      setTimeout(() => setShowFeedbackPopup(true), 400);
-    }
+    setShowFeedbackPopup(true);
   };
 
   const handleToggleVisibility = async () => {
@@ -540,6 +528,7 @@ const VideoDetail = () => {
               <span className="text-xs font-medium hidden sm:inline">Back</span>
             </button>
             <VideoPlayer 
+              key={video.id}
               videoUrl={video.video_url}
               thumbnailUrl={video.thumbnail_url}
               title={video.title}
@@ -634,7 +623,7 @@ const VideoDetail = () => {
               </div>
               <div>
                 <p className="text-sm font-medium text-white">
-                  {video.uploader_name || video.uploader?.email || 'Video Creator'}
+                  {[video.uploader?.first_name, video.uploader?.last_name].filter(Boolean).join(' ') || 'Video Creator'}
                 </p>
                 <p className="text-xs text-brand-400 flex items-center gap-1">
                   <ChartBar size={12} />
@@ -732,6 +721,7 @@ const VideoDetail = () => {
       {showFeedbackPopup && (
         <FeedbackPopup
           videoId={video?.id}
+          points={surveyPoints}
           onClose={() => setShowFeedbackPopup(false)}
           onComplete={() => setShowFeedbackPopup(false)}
         />

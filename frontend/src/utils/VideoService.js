@@ -1,4 +1,9 @@
 import ApiService from './ApiService';
+import { sendPart } from './multipartUpload';
+
+const FEED_PAGE_SIZE = 100;
+const MAX_FEED_PAGES = 10;
+export const RECORDINGS_PAGE_SIZE = 20;
 
 /**
  * Service for managing video-related operations
@@ -62,7 +67,7 @@ class VideoService {
     
     console.log('Fetching public video feed...');
     
-    this._cache.inProgress.videoFeed = ApiService.get('video-feed/');
+    this._cache.inProgress.videoFeed = this._fetchAllFeedPages();
     try {
       const response = await this._cache.inProgress.videoFeed;
       const videos = Array.isArray(response) ? response : [];
@@ -78,6 +83,17 @@ class VideoService {
     } finally {
       delete this._cache.inProgress.videoFeed;
     }
+  }
+
+  static async _fetchAllFeedPages() {
+    const videos = new Map();
+    for (let page = 0; page < MAX_FEED_PAGES; page += 1) {
+      const response = await ApiService.get(`video-feed/?limit=${FEED_PAGE_SIZE}&offset=${page * FEED_PAGE_SIZE}`);
+      const batch = Array.isArray(response) ? response : [];
+      batch.forEach((video) => videos.set(video.id, video));
+      if (batch.length < FEED_PAGE_SIZE) break;
+    }
+    return [...videos.values()];
   }
 
   /**
@@ -252,7 +268,7 @@ class VideoService {
 
       console.log('Backend response received:', response);
 
-      if (!response?.video_upload_url || !response?.thumbnail_upload_url) {
+      if (!response?.video_id || !response?.video_upload_url || !response?.thumbnail_upload_url) {
         console.error('Backend response missing required upload URLs:', response);
         throw new Error('Failed to get upload URLs from the server. Response was invalid.');
       }
@@ -268,6 +284,21 @@ class VideoService {
     }
   }
   
+  static videoUploadApi(videoId) {
+    const step = (name, data = {}) => ApiService.post(`videos/${videoId}/upload/${name}/`, data);
+    return {
+      start: (details) => step('start', details),
+      links: (numbers) => step('parts', { part_numbers: numbers }),
+      complete: async () => {
+        const result = await step('complete');
+        VideoService.clearCache();
+        return result;
+      },
+      abort: () => step('abort'),
+      send: sendPart,
+    };
+  }
+
   /**
    * Record a view for a video
    * @param {string|number} videoId - ID of the video
@@ -371,12 +402,14 @@ class VideoService {
 
   /**
    * Get user's webcam recordings
+   * @param {string|number|null} videoId - Only recordings of this video
    * @returns {Array} User's webcam recordings
    */
-  static async getUserWebcamRecordings() {
+  static async getUserWebcamRecordings(videoId = null) {
     try {
       console.log('Fetching user webcam recordings...');
-      const response = await ApiService.get('webcam-recordings/');
+      const query = videoId ? `?video=${videoId}` : '';
+      const response = await ApiService.get(`webcam-recordings/${query}`);
       console.log(`Fetched ${response?.length || 0} webcam recordings.`);
       
       return Array.isArray(response) ? response : [];
@@ -618,9 +651,10 @@ class VideoService {
    * Mark a webcam recording's blob upload as completed on the backend
    * @param {string|number} videoId - ID of the video
    * @param {string|number} recordingId - ID of the webcam recording
+   * @param {Array} timeMap - Pairs of [recording second, ad second]
    * @returns {Object} Completion result
    */
-  static async markWebcamUploadComplete(videoId, recordingId) {
+  static async markWebcamUploadComplete(videoId, recordingId, timeMap = []) {
     if (!videoId || !recordingId) {
       throw new Error('Video ID and recording ID are required to mark upload complete');
     }
@@ -629,7 +663,7 @@ class VideoService {
       console.log(`Marking webcam upload complete for recording ${recordingId} (video ${videoId})`);
       return await ApiService.patch(
         `videos/${videoId}/webcam-upload/${recordingId}/complete/`,
-        {}
+        { time_map: timeMap }
       );
     } catch (error) {
       console.error('Error marking webcam upload complete:', error);
@@ -669,13 +703,16 @@ class VideoService {
   /**
    * Get per-recording emotion breakdowns for a video (owner/admin drill-down)
    * @param {string|number} videoId - ID of the video
-   * @returns {Array} Per-recording emotion data
+   * @param {number} offset - How many recordings to skip
+   * @returns {Array} Per-recording emotion data, RECORDINGS_PAGE_SIZE at most
    */
-  static async getVideoEmotionRecordings(videoId) {
+  static async getVideoEmotionRecordings(videoId, offset = 0) {
     if (!videoId) {
       throw new Error('Video ID is required to fetch emotion recordings');
     }
-    const response = await ApiService.get(`video/${videoId}/emotion/recordings/`);
+    const response = await ApiService.get(
+      `video/${videoId}/emotion/recordings/?limit=${RECORDINGS_PAGE_SIZE}&offset=${offset}`
+    );
     return Array.isArray(response) ? response : [];
   }
 
@@ -736,27 +773,26 @@ class VideoService {
   }
 
   /**
-   * Upload a file to Azure Blob Storage
-   * @param {string} sasUrl - SAS URL for upload
+   * Upload a file directly to object storage
+   * @param {string} uploadUrl - Presigned URL for upload
    * @param {File} file - File to upload
    * @param {Function} progressCallback - Progress callback
    * @returns {Promise} Upload completion promise
    */
-  static async uploadFileToBlob(sasUrl, file, progressCallback = null) {
+  static async uploadFileToBlob(uploadUrl, file, progressCallback = null) {
     return new Promise((resolve, reject) => {
-      if (!sasUrl || !file) {
-        reject(new Error('SAS URL and File object are required for blob upload.'));
+      if (!uploadUrl || !file) {
+        reject(new Error('Upload URL and File object are required for blob upload.'));
         return;
       }
 
       try {
-        console.log(`Starting direct upload to Azure: ${file.name} (${file.type})`);
+        console.log(`Starting direct upload to storage: ${file.name} (${file.type})`);
 
         const xhr = new XMLHttpRequest();
-        xhr.open('PUT', sasUrl, true);
+        xhr.open('PUT', uploadUrl, true);
 
-        xhr.setRequestHeader('x-ms-blob-type', 'BlockBlob');
-        xhr.setRequestHeader('Content-Type', file.type);
+        xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
 
         if (progressCallback && typeof progressCallback === 'function') {
           xhr.upload.onprogress = (event) => {
@@ -769,11 +805,11 @@ class VideoService {
 
         xhr.onload = () => {
           if (xhr.status >= 200 && xhr.status < 300) {
-            console.log(`Successfully uploaded ${file.name} to Azure. Status: ${xhr.status}`);
+            console.log(`Successfully uploaded ${file.name} to storage. Status: ${xhr.status}`);
             resolve();
           } else {
-            console.error(`Azure upload failed for ${file.name}. Status: ${xhr.status} ${xhr.statusText}`);
-            console.error('Azure Response Text:', xhr.responseText);
+            console.error(`Storage upload failed for ${file.name}. Status: ${xhr.status} ${xhr.statusText}`);
+            console.error('Storage response text:', xhr.responseText);
             let errorMessage = `Upload failed with status: ${xhr.status}`;
             if (xhr.responseText) {
               const detailRegex = /<Detail>(.*?)<\/Detail>/i;
@@ -794,9 +830,12 @@ class VideoService {
         };
 
         xhr.onerror = (e) => {
-          console.error('Network error during Azure upload:', e);
-          reject(new Error('Network error occurred during file upload to Azure.'));
+          console.error('Network error during storage upload:', e);
+          reject(new Error('Network error occurred during file upload.'));
         };
+
+        xhr.onabort = () => reject(new Error('File upload was aborted.'));
+        xhr.ontimeout = () => reject(new Error('File upload timed out.'));
 
         xhr.send(file);
 

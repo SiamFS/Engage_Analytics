@@ -46,10 +46,10 @@ def test_video(db, video_uploader):
 class TestWebcamUploadService:
     """Test suite for WebcamUploadService."""
 
-    @patch('api.services.azure_storage_service.AzureStorageService.get_emotion_urls')
+    @patch('api.services.storage_service.StorageService.get_emotion_urls')
     def test_prepare_webcam_upload_success(self, mock_get_urls):
         """Test successful preparation of webcam upload."""
-        # Mock AzureStorageService.get_emotion_urls to return predefined URLs
+        # Mock StorageService.get_emotion_urls to return predefined URLs
         mock_upload_url = "https://example.com/upload_url?token=123"
         mock_view_url = "https://example.com/view_url?token=456"
         mock_get_urls.return_value = (mock_upload_url, mock_view_url)
@@ -61,13 +61,13 @@ class TestWebcamUploadService:
         assert upload_url == mock_upload_url
         assert view_url == mock_view_url
         
-        # Verify AzureStorageService was called with the correct filename
-        mock_get_urls.assert_called_once_with(filename)
+        # Verify StorageService was called with the correct filename
+        assert mock_get_urls.call_args.args[0].endswith(f"/{filename}")
 
-    @patch('api.services.azure_storage_service.AzureStorageService.get_emotion_urls')
+    @patch('api.services.storage_service.StorageService.get_emotion_urls')
     def test_prepare_webcam_upload_handles_exception(self, mock_get_urls):
         """Test handling of exceptions during preparation of webcam upload."""
-        # Mock AzureStorageService.get_emotion_urls to raise an exception
+        # Mock StorageService.get_emotion_urls to raise an exception
         mock_get_urls.side_effect = Exception("Storage service error")
         
         filename = "test_webcam_recording.webm"
@@ -77,8 +77,8 @@ class TestWebcamUploadService:
         assert upload_url is None
         assert view_url is None
         
-        # Verify AzureStorageService was called with the correct filename
-        mock_get_urls.assert_called_once_with(filename)
+        # Verify StorageService was called with the correct filename
+        assert mock_get_urls.call_args.args[0].endswith(f"/{filename}")
 
     def test_create_webcam_recording_success(self, test_video, test_user):
         """Test successful creation of webcam recording entry."""

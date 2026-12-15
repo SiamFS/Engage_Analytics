@@ -131,6 +131,10 @@ class Video(models.Model):
         ("unlisted", "Unlisted"),
         ("public", "Public"),
     )
+    UPLOAD_STATUS_CHOICES = (
+        ("pending", "Pending"),
+        ("completed", "Completed"),
+    )
 
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False, db_index=True)
     title = models.CharField(max_length=200)
@@ -150,6 +154,12 @@ class Video(models.Model):
     # Fields for view limiting and expiry
     view_limit = models.PositiveIntegerField(null=True, blank=True)
     auto_private_after = models.DateTimeField(null=True, blank=True)
+
+    upload_status = models.CharField(
+        max_length=20, choices=UPLOAD_STATUS_CHOICES, default="completed", db_index=True
+    )
+    multipart_upload_id = models.CharField(max_length=255, blank=True, default="")
+    upload_size = models.PositiveBigIntegerField(null=True, blank=True)
 
     class Meta:
         db_table = "videos"
@@ -171,11 +181,19 @@ class Video(models.Model):
     def __str__(self):
         return self.title
 
+    def is_viewable_by(self, user):
+        if user and user.is_authenticated and (
+            user.role == "admin" or self.uploader_id == user.pk
+        ):
+            return True
+        expired = self.auto_private_after and self.auto_private_after < timezone.now()
+        return self.upload_status == "completed" and self.visibility != "private" and not expired
+
     @classmethod
     def _public_available_qs(cls):
-        """Base queryset: public videos that haven't expired."""
+        """Base queryset: uploaded public videos that haven't expired."""
         return cls.objects.select_related("uploader").filter(
-            Q(visibility="public") & (Q(auto_private_after__isnull=True) | Q(auto_private_after__gte=timezone.now()))
+            Q(visibility="public", upload_status="completed") & (Q(auto_private_after__isnull=True) | Q(auto_private_after__gte=timezone.now()))
         )
 
     @classmethod
@@ -434,6 +452,7 @@ class WebcamRecording(models.Model):
     analysis_error = models.TextField(blank=True, null=True)
     analysis_attempts = models.PositiveIntegerField(default=0)
     analysis_started_at = models.DateTimeField(null=True, blank=True)
+    time_map = models.JSONField(default=list, blank=True)
     points_awarded = models.BooleanField(default=False)
     liveness_data = models.JSONField(default=dict, blank=True)
     liveness_passed = models.BooleanField(default=False)

@@ -1,27 +1,27 @@
 # AGENTS.md — EngageAnalytics (h3cker)
 
 Video emotion analytics for ad effectiveness. Viewers watch ads (optionally with
-webcam on); webcam recordings are stored on Azure; a daily batch calls a
-Hugging Face facial-emotion model and produces per-video + per-viewer analytics.
+webcam on); webcam recordings are stored on Backblaze B2; a daily batch runs a
+facial-emotion model and produces per-video + per-viewer analytics.
 
 ## Stack
-- Backend: Django 5 + DRF, Firebase auth, PostgreSQL, Azure Blob Storage, Firestore.
+- Backend: Django 5 + DRF, Firebase auth, PostgreSQL, Backblaze B2 (S3 API), Firestore.
 - Frontend: React 18 + Vite + Tailwind + Flowbite, Firebase, recharts.
-- Deploy: Render (free tier), Hugging Face serverless Inference.
+- Deploy: Render (free tier); emotion batch on GitHub Actions.
 
 ## Repo layout
 - `backend/` Django project (`backend/` settings, `api/` app: models, views,
   serializers, services/, management/commands/, tests/).
 - `frontend/src/` React (`components/`, `contexts/AuthProvider`, `utils/`,
   `Routes/`, `firebase/`).
-- Emotion model: the backend consumes a pre-trained Hugging Face FER model via
-  the serverless `image_classification` API (default
-  `trpakov/vit-face-expression`). No training code lives in
-  this repo; override `HF_EMOTION_MODEL` only if you deploy your own model.
+- Emotion model: open-source `trpakov/vit-face-expression` (ONNX), run locally by
+  `api/services/emotion_model.py`. `onnxruntime` is only in
+  `requirements-analysis.txt`, with mediapipe, OpenCV, numpy and Pillow: too big for Render's
+  512 MB. Import them inside functions, never at the top of a module the web server loads.
 
 ## Common commands
 Backend (venv):
-  pip install -r requirements.txt
+  pip install -r requirements-analysis.txt   # Render uses requirements.txt only
   python manage.py migrate
   python manage.py runserver
   pytest            # pytest-django; ENVIRONMENT=TEST uses sqlite
@@ -33,15 +33,29 @@ Frontend:
 - Auth: Firebase id-token -> `Authorization: Bearer` ->
   `backend/authentication.py` verifies + get_or_creates `User` (keyed by
   `firebase_uid`). Roles: admin / company / user.
-- Uploads: backend mints Azure SAS URLs (`services/azure_storage_service.py`);
+- Uploads: backend mints B2 presigned URLs (`services/storage_service.py`);
   client uploads directly to blob; `WebcamRecording` tracks each recording.
   **Recording completion is signaled by `PATCH .../webcam-upload/<id>/complete/`
-  (sets `upload_status=completed`) — nothing auto-sets this.**
+  (sets `upload_status=completed`) — nothing auto-sets this.** The server first checks that the
+  file is in storage (409 when missing). The body carries `time_map`: pairs of
+  [recording second, ad second], so frames land on the right ad second after a pause or seek.
+- Points: a recording pays 5 once per viewer and ad, a survey pays 3 once. Never for the
+  uploader's own ad, never for a hidden ad. Show `points_awarded` from the response.
+- Face videos, thumbnails and viewer ids go to admins only; companies get charts.
+- Video uploads: `Video.upload_status` is `pending` until
+  `POST /api/videos/<id>/upload/complete/` confirms the file in storage; public lists only
+  show `completed`. Files above 20 MB use numbered parts
+  (`services/multipart_upload_service.py`, `frontend/src/utils/multipartUpload.js`).
+  Limit 100 MB, MP4/WebM. Size constants exist on both sides: change them together.
+- View links: the DB stores unsigned object URLs. Serializers sign them per response with
+  `StorageService.video_view_url` (3 h) or `recording_view_url` (15 min). Never return a
+  stored URL directly, and check `Video.is_viewable_by(user)` before returning `video_url`.
 - Emotion analytics: `management/commands/run_emotion_analysis.py` (also callable
   from `POST /api/admin/run-emotion-analysis/`) downloads recordings, samples
-  frames, crops faces (mediapipe/opencv), calls HF `image_classification`, stores
-  `EmotionFrame`, aggregates `VideoEmotionSummary`. Scheduled daily 12pm BD via
-  `django-crontab` (kept alive by an external ping); admin "Run now" is the manual path.
+  frames, crops faces (mediapipe), runs the ONNX model, stores
+  `EmotionFrame`, aggregates `VideoEmotionSummary`. Scheduled daily ~12pm BD by
+  `.github/workflows/emotion-analysis.yml`; admin "Run now" dispatches that workflow
+  (needs `GITHUB_ANALYSIS_TOKEN` on Render). See `docs/EMOTION_ANALYSIS.md`.
 
 ## Conventions
 - Backend logic lives in `api/services/` (one class per domain); views are thin
@@ -83,6 +97,10 @@ Frontend:
 - Located in `frontend/src/components/Shared/VideoPlayer/WebcamRecorder.jsx`.
 - Recording indicator can be toggled on/off via Eye/EyeOff button. Preference
   persisted in `localStorage` under key `wc_recording_indicator_visible`.
+- The component only connects tested modules in `frontend/src/utils/`: `recordingSession` (parts;
+  a camera switch or unplug starts a new part), `adTimeline` (`time_map`), `recordingUpload`
+  (sends parts, retries), `faceGate` (when to block) and `playbackGate` (pauses and resumes the ad).
+- `VISION_VERSION` in `FaceTracker.js` must match the exact `@mediapipe/tasks-vision` version.
 - Indicator auto-hides when video controls hide (`showControls` prop, controlled
   by VideoPlayer's 3s idle timer). Reappears on mouse move or when recording is
   active.
@@ -93,9 +111,15 @@ Frontend:
   duplicate "Recording paused" indicator.
 
 ## Emotion analysis (backend)
-- `GET /api/video/<id>/emotion/recordings/` returns per-recording entry with
-  `recording_id`, `filename`, `recording_url`, `thumbnail_url`, `distribution`,
-  `timeline`, `duration`, and `viewer_id` (admin only).
+- `GET /api/video/<id>/emotion/recordings/?limit=&offset=` returns per-recording entry with
+  `recording_id`, `filename`, `distribution`, `timeline`, `duration`, and for admins only
+  `recording_url`, `thumbnail_url` and `viewer_id`.
+- Chrome recordings have no length and may report 1000 fps: read frames by `CAP_PROP_POS_MSEC`.
+- Faces: full-range model first, then close-range with a stricter score. MediaPipe ignores its
+  own `min_detection_confidence`, so `_face_boxes` checks the score.
+- No face found = `analysis_status="completed"` with no frames. The daily run tries a failed
+  recording three times; "Run now" always tries again.
+- The video summary gives every viewer equal weight and is rebuilt when a recording is deleted.
 - Viewer identity (`viewer_id`) is revealed to admins (fixed: was incorrectly
   checking Django's `is_superuser` field which is always False with Firebase auth).
 - Use DRF serializers for new response fields; avoid manual dict construction.
@@ -109,20 +133,20 @@ Frontend:
   Calls `VideoService.adminDeleteWebcamRecording(recordingId)`.
 
 ## Testing
-- Backend unit tests in `api/tests/` (mock the HF client + frame extraction).
+- Backend unit tests in `api/tests/` (mock the model + frame extraction).
 - Cover: aggregation math, idempotent rerun, API permission rules.
 
 ## Deployment (Render free)
 - Single instance; keep the web service awake via an external uptime ping
   (django-crontab needs the process alive).
 - Release command: `python manage.py crontab add`.
-- Env: copy `.env.example` -> `.env`; set all 22 vars in Render dashboard.
+- Env: copy `.env.example` -> `.env`; set every var in Render dashboard.
 - Build command: `pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate`
 - Start command: `gunicorn backend.wsgi`
 
 ## Health check
 - `GET /api/ping/` (and site root `/`) — zero-dependency keep-alive endpoint:
-  no auth, no throttle, no DB/Firebase/Azure calls; always 200 while the
+  no auth, no throttle, no DB/Firebase/storage calls; always 200 while the
   process is up. Point UptimeRobot here (HTTP(s), 5min interval).
 - `GET /api/health/` reports DB connectivity + Firebase Auth readiness
   (200 healthy / 503 degraded; never 500). Also auth- and throttle-free.
@@ -130,10 +154,12 @@ Frontend:
   Render start command: `gunicorn -c gunicorn.conf.py backend.wsgi`.
 
 ## CI/CD
-- `.github/workflows/deploy.yml`: triggered on push to `main`.
-- Three sequential jobs: `test-backend` (pytest on ephemeral PG) → `test-frontend`
-  (npm ci + build) → `deploy` (curl Render deploy hook).
-- All 22 Firebase/Azure env vars must be mirrored as GitHub secrets.
+- `.github/workflows/ci.yml`: on push/PR to `main`; `test-backend` (pytest on ephemeral
+  PG) and `test-frontend` (vitest + build). Needs no secrets. Never add `B2_*`,
+  `DATABASE_URL` or Firebase secrets to it.
+- CI does not deploy. Deploy from the Render dashboard.
+- `pre_delete` file-cleanup hooks in `apps.py` must keep `weak=False`; with
+  `DEBUG=False` Django otherwise drops them and files are never deleted.
 
 ## Migrations
 - Migration `0010_uuid_indexes_and_duration.py` adds:
@@ -184,10 +210,17 @@ Frontend:
 ## Gotchas
 - `upload_status` is NOT auto-set; the completion endpoint is required or the
   analysis cron never fires.
-- Faces are sent to Hugging Face for inference (privacy trade-off, accepted);
-  only tight crops leave our server, raw video stays on Azure.
-- HF free ~100 req/min; use exponential backoff.
-- Free tier = 0.1 CPU; the batch is CPU-light (ML is offloaded to HF).
+- Faces are analysed on the GitHub runner and not sent to any inference API. The repo is
+  public, so job logs are public: never log viewer data or signed URLs.
+- B2 setup lives in `docs/B2_SETUP.md`. Buckets need the "keep only last version"
+  lifecycle rule (otherwise deletes free no space) and a CORS rule per frontend origin.
+- `StorageService` ignores URLs whose host is not `B2_ENDPOINT_URL`; old Azure rows are
+  removed with `python manage.py purge_legacy_media` (dry run unless `--confirm`).
+- Render free = 0.1 CPU / 512 MB; never run the emotion model there.
+- `ApiService` aborts an in-flight request when the same endpoint is called again, so never
+  call one endpoint in parallel.
+- Vitest fails with "failed to find the runner" when the drive letter is lowercase (`f:`).
+  Run it from `F:`.
 - `VideoService._cache` is static and shared across components. On mutation
   (delete, edit, toggle like), manually clear affected cache entries. The
   `inProgress` dedup caches rejected Promises — callers get the cached rejection
@@ -199,9 +232,7 @@ Frontend:
   event listener churn on every frame. Use refs for values needed in event
   handlers (`isPlayingRef`, `webcamPermissionRef`) and isolate `beforeunload`
   into its own effect.
-- Emotion analysis pipeline blocks synchronously on HF inference. For 600 frames
-  at ~2s each that's ~20 min per recording. No circuit breaker — if HF is down
-  the 6-retry backoff adds 63s per frame.
+- If the model cannot load, the run fails before claiming recordings, so they stay `pending`.
 - `DashboardHome.jsx` route links must match actual routes in `Routes.jsx`.
   The old `/dashboard/admin/users`, `/dashboard/admin/videos`,
   `/dashboard/admin/settings` routes do not exist and cause blank pages.
@@ -211,9 +242,12 @@ Frontend:
   dict construction and the frontend consumption site. Prefer DRF serializers
   over manual dict construction for new endpoints.
 
+- The "Fill demo admin" button on the login page shows only when `VITE_DEMO_ADMIN_EMAIL` and
+  `VITE_DEMO_ADMIN_PASSWORD` are set. Vite puts both in the public bundle: testing only.
+
 ## Pagination conventions
 - **Backend**: Use `safe_int_param(limit, default, 1, max)` + `safe_int_param(offset, 0, 0)` for list views that need pagination. Slice with `qs[offset:offset+limit]`. All unbounded list views now accept `limit`/`offset` params: `VideoFeedView`, `VideoManagementView`, `WebcamRecordingsView`, `VideoSearchView`.
-- **Frontend**: `VideoService.js` methods do NOT support server-side pagination yet. The Video.jsx page uses client-side `slice()` pagination (`12 VIDEOS_PER_PAGE`). Admin list pages fetch all data at once.
+- **Frontend**: `getVideoFeed` loads all pages of 100, `getVideoEmotionRecordings` loads 20 at a time. The Video.jsx page uses client-side `slice()` pagination (`12 VIDEOS_PER_PAGE`). Admin list pages fetch all data at once.
 - Always clamp `limit` between 1 and a reasonable max (50–200). `offset` is always `max(0, offset)`.
 
 ## Frontend request lifecycle
@@ -223,17 +257,19 @@ Frontend:
 ## Lazy loading
 - All `<img>` tags in scrollable lists (grids, admin tables, watch history, liked videos) use `loading="lazy"`.
 - Hero billboard image loads eagerly (above the fold, LCP-critical).
-- `React.lazy` + `Suspense` used in: `Home.jsx` (LoggedInView / NotLoggedInView), `Video.jsx` (AdCard), `Dashboard.jsx` (AdminDashboard).
+- All pages except home and sign-in use `lazyPage` in `Routes.jsx`. `React.lazy` + `Suspense` also used in: `Home.jsx` (LoggedInView / NotLoggedInView), `Video.jsx` (AdCard), `Dashboard.jsx` (AdminDashboard).
 
 ## Upload feedback UI (WebcamRecorder)
-- Upload overlay shows three states: **progress** (animated bar + percentage), **success** (green checkmark + "Go Back" button), **error** (red icon + error message + "Go Back" + "Retry" buttons).
+- Upload overlay shows three states: **progress** (animated bar + percentage), **success** (green checkmark + points + "Continue" button), **error** (red icon + error message + "Continue" + "Retry" buttons).
 - `uploadComplete` state keeps overlay visible after upload succeeds (instead of dismissing it).
-- Error state also keeps overlay visible; user clicks "Go Back" to dismiss and navigate back.
-- On "Go Back" click: clears `isUploading`, `uploadComplete`, `uploadError`, toasts, then navigates back one page (`navigate(-1)`).
+- Error state also keeps overlay visible until "Continue" or "Retry".
+- "Continue" closes the overlay and calls `onUploadFlowDone`, which opens the survey when
+  `GET /api/feedback/pending/?video=<id>` answers `can_submit: true`. It opens for every unanswered ad. The uploader can answer for their own
+  ad, but earns 0 points and is left out of survey analytics.
 - `CheckCircle` icon imported from lucide-react for success display.
-- `pendingBlobRef` stores the recording blob so it can be retried on failure.
+- `pendingSegmentsRef` stores the recorded parts so they can be retried on failure.
 - Error overlay shows the actual `error.message` from the catch block (not a generic message).
-- Retry button re-calls `uploadRecording(pendingBlobRef.current)` to re-attempt the upload.
+- Retry continues where it stopped: saved parts and uploaded files are not sent again.
 - Backend interaction endpoints (`view/`, `like/`, `share/`, `webcam-upload/`) use `videos/<int:video_id>/` — require integer PK, not UUID. VideoDetail passes `video?.id` (int PK from API response), not URL param `id` (UUID).
 See `.kilo/plans/1783710159599-emotion-analysis-pipeline.md` for the full,
 implementation-ready plan (models, endpoints, frontend, validation).

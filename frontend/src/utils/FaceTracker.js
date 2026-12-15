@@ -1,13 +1,15 @@
 
-const WASM_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
+export const VISION_VERSION = '0.10.35';
+const WASM_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VISION_VERSION}/wasm`;
 const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 
 const DEFAULTS = {
   checkIntervalMs: 150,
   preCheckTimeoutMs: 5000,
   awayTimeoutMs: 3000,
-  eyeOpenThreshold: 0.05,
+  eyeOpenThreshold: 0.3,
   requiredConfidence: 0.5,
+  maxErrorsInARow: 5,
 };
 
 export class FaceTracker {
@@ -15,10 +17,13 @@ export class FaceTracker {
     this.opts = { ...DEFAULTS, ...options };
     this.faceLandmarker = null;
     this._running = false;
-    this._animFrameId = null;
+    this._timerId = null;
+    this._errorsInARow = 0;
+    this._isDestroyed = false;
     this._lastFaceDetectedTime = 0;
     this._awayReported = false;
     this._onResult = null;
+    this._onFailure = null;
     this._videoEl = null;
     this._ready = false;
     this._initError = null;
@@ -48,23 +53,36 @@ export class FaceTracker {
     try {
       const { FaceLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
       const fileset = await FilesetResolver.forVisionTasks(WASM_BASE);
-      this.faceLandmarker = await FaceLandmarker.createFromOptions(fileset, {
-        baseOptions: {
-          modelAssetPath: MODEL_URL,
-          delegate: this._hasWebGL ? 'GPU' : 'CPU',
-        },
-        outputFaceBlendshapes: true,
-        runningMode: 'VIDEO',
-        numFaces: 1,
-        minFaceDetectionConfidence: this.opts.requiredConfidence,
-        minTrackingConfidence: 0.5,
-      });
+      const landmarker = await this._createLandmarker(FaceLandmarker, fileset);
+      if (this._isDestroyed) {
+        landmarker.close();
+        return false;
+      }
+      this.faceLandmarker = landmarker;
       this._ready = true;
       return true;
     } catch (err) {
       this._initError = err;
       console.warn('[FaceTracker] init failed:', err.message);
       return false;
+    }
+  }
+
+  async _createLandmarker(FaceLandmarker, fileset) {
+    const create = (delegate) => FaceLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: MODEL_URL, delegate },
+      outputFaceBlendshapes: true,
+      runningMode: 'VIDEO',
+      numFaces: 1,
+      minFaceDetectionConfidence: this.opts.requiredConfidence,
+      minTrackingConfidence: 0.5,
+    });
+    if (!this._hasWebGL) return create('CPU');
+    try {
+      return await create('GPU');
+    } catch (err) {
+      console.warn('[FaceTracker] GPU unavailable, using CPU:', err.message);
+      return create('CPU');
     }
   }
 
@@ -86,7 +104,7 @@ export class FaceTracker {
       const cats = result.faceBlendshapes[0].categories;
       const leftBlink = cats.find(c => c.categoryName === 'eyeBlinkLeft')?.score ?? 0;
       const rightBlink = cats.find(c => c.categoryName === 'eyeBlinkRight')?.score ?? 0;
-      eyesOpen = (1 - leftBlink) > this.opts.eyeOpenThreshold &&
+      eyesOpen = (1 - leftBlink) > this.opts.eyeOpenThreshold ||
                  (1 - rightBlink) > this.opts.eyeOpenThreshold;
     }
 
@@ -105,37 +123,50 @@ export class FaceTracker {
     return { hasFace, eyesOpen, headCentered, faceCriteriaMet, timestamp };
   }
 
-  start(videoEl, onResult) {
+  start(videoEl, onResult, onFailure = null) {
     if (this._running) this.stop();
     this._running = true;
     this._videoEl = videoEl;
     this._onResult = onResult;
+    this._onFailure = onFailure;
+    this._errorsInARow = 0;
     this._lastFaceDetectedTime = performance.now();
     this._awayReported = false;
+    this._check();
+  }
 
-    const loop = () => {
-      if (!this._running) return;
-      const ts = performance.now();
-      const result = this._detect(ts);
-      if (result && this._onResult) {
-        this._onResult(result);
+  _check() {
+    if (!this._running) return;
+    try {
+      const result = this._detect(performance.now());
+      this._errorsInARow = 0;
+      if (result) this._onResult?.(result);
+    } catch (err) {
+      this._errorsInARow += 1;
+      console.warn('[FaceTracker] detection error:', err.message);
+      if (this._errorsInARow >= this.opts.maxErrorsInARow) {
+        const onFailure = this._onFailure;
+        this.stop();
+        onFailure?.(err);
+        return;
       }
-      this._animFrameId = requestAnimationFrame(loop);
-    };
-    this._animFrameId = requestAnimationFrame(loop);
+    }
+    if (this._running) {
+      this._timerId = setTimeout(() => this._check(), this.opts.checkIntervalMs);
+    }
   }
 
   stop() {
     this._running = false;
-    if (this._animFrameId !== null) {
-      cancelAnimationFrame(this._animFrameId);
-      this._animFrameId = null;
-    }
+    clearTimeout(this._timerId);
+    this._timerId = null;
     this._onResult = null;
+    this._onFailure = null;
     this._videoEl = null;
   }
 
   destroy() {
+    this._isDestroyed = true;
     this.stop();
     if (this.faceLandmarker) {
       try { this.faceLandmarker.close(); } catch (e) { console.warn('[FaceTracker] close error:', e); }

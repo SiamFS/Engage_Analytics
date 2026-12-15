@@ -19,6 +19,8 @@ import {
   X
 } from 'lucide-react';
 import VideoService from '../../../../utils/VideoService';
+import { getUploadSession } from '../../../../utils/uploadSession';
+import { PARTS_ABOVE_SIZE, VIDEO_TYPES, uploadInParts, videoFileError } from '../../../../utils/multipartUpload';
 
 const UploadVideo = () => {
   const thumbnailCanvasRef = useRef(null);
@@ -34,11 +36,9 @@ const UploadVideo = () => {
   const [videoFile, setVideoFile] = useState(null);
   const [thumbnailFile, setThumbnailFile] = useState(null);
   const [processedThumbnailFile, setProcessedThumbnailFile] = useState(null);
-  const [generatedFilename, setGeneratedFilename] = useState('');
-  const [uploadUrls, setUploadUrls] = useState({
-    videoUrl: null,
-    thumbnailUrl: null
-  });
+  const [session, setSession] = useState(null);
+  const uploadRef = useRef({});
+  const abortRef = useRef(null);
   const [uploadStatus, setUploadStatus] = useState(null);
   const [statusMessage, setStatusMessage] = useState('');
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -78,6 +78,18 @@ const UploadVideo = () => {
       if (currentThumbnailUrl) URL.revokeObjectURL(currentThumbnailUrl);
     };
   }, [videoPreviewUrl, thumbnailPreviewUrl]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  useEffect(() => {
+    if (uploadStatus !== 'uploading') return undefined;
+    const warn = (event) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [uploadStatus]);
 
   const handleCanvasBlob = (blob, file, resolve, reject) => {
     if (!blob) {
@@ -147,16 +159,39 @@ const UploadVideo = () => {
     setFormData(prev => ({ ...prev, [id]: value }));
   };
 
-  const generateAndSetFilename = () => {
-    if (!formData.title) return '';
+  const generateFilename = () => {
     const timestamp = Date.now();
     const safeName = formData.title.trim().toLowerCase().replace(/[^a-z0-9]+/gi, '_').replace(/_+/g, '_').substring(0, 50);
     const randomBytes = new Uint8Array(5); 
     window.crypto.getRandomValues(randomBytes);
     const randomString = Array.from(randomBytes).map(byte => byte.toString(16).padStart(2, '0')).join('');
-    const uniqueFilename = `${safeName || 'video'}_${timestamp}_${randomString.substring(0, 7)}`; 
-    setGeneratedFilename(uniqueFilename);
-    return uniqueFilename;
+    return `${safeName || 'video'}_${timestamp}_${randomString.substring(0, 7)}`;
+  };
+
+  const abandonUpload = async () => {
+    const { videoId, parts } = uploadRef.current;
+    uploadRef.current = {};
+    if (parts?.done) await VideoService.videoUploadApi(videoId).abort();
+  };
+
+  const openSession = async () => {
+    const current = await getUploadSession(session, JSON.stringify(formData), async () => {
+      const response = await VideoService.initiateVideoUpload({ ...formData, filename: generateFilename() });
+      return {
+        videoId: response.video_id,
+        videoUrl: response.video_upload_url,
+        thumbnailUrl: response.thumbnail_upload_url,
+        reward: response.points_awarded
+          ? { points_awarded: response.points_awarded, total_points: response.total_points }
+          : null,
+      };
+    });
+    if (current !== session) {
+      setSession(current);
+      setRewardInfo(current.reward);
+      await abandonUpload().catch((error) => console.warn('Could not cancel the previous upload:', error.message));
+    }
+    return current;
   };
 
   const validateMetadataForm = () => {
@@ -173,35 +208,11 @@ const UploadVideo = () => {
       return;
     }
 
-    const filenameToSubmit = generatedFilename || generateAndSetFilename();
-    if (!filenameToSubmit) {
-      setStatusMessage("Could not generate a filename. Please ensure title is set.");
-      setUploadStatus('error');
-      return;
-    }
-
-    const metadataPayload = { ...formData, filename: filenameToSubmit };
-
     setUploadStatus('pending');
     setStatusMessage('Initializing upload...');
 
     try {
-      const response = await VideoService.initiateVideoUpload(metadataPayload);
-
-      if (!response?.video_upload_url || !response?.thumbnail_upload_url) {
-        throw new Error("Backend did not return valid upload URLs.");
-      }
-
-      setUploadUrls({
-        videoUrl: response.video_upload_url,
-        thumbnailUrl: response.thumbnail_upload_url
-      });
-      if (response.points_awarded) {
-        setRewardInfo({
-          points_awarded: response.points_awarded,
-          total_points: response.total_points,
-        });
-      }
+      await openSession();
       setCurrentStep(2);
       setUploadStatus(null);
       setStatusMessage('');
@@ -229,8 +240,9 @@ const UploadVideo = () => {
       return;
     }
     
-    if (!file.type.startsWith('video/') || file.size > 500 * 1024 * 1024) {
-      setStatusMessage('Invalid file type or size. Please select a valid video file under 500MB.');
+    const fileError = videoFileError(file);
+    if (fileError) {
+      setStatusMessage(fileError);
       setUploadStatus('error');
       e.target.value = '';
       setVideoFile(null);
@@ -365,13 +377,42 @@ const UploadVideo = () => {
   const validateFileForm = () => {
     if (!videoFile) return { valid: false, message: 'Please select a video file to upload.' };
     if (!processedThumbnailFile && !thumbnailFile) return { valid: false, message: 'Please select a thumbnail image.' };
-    if (!uploadUrls.videoUrl || !uploadUrls.thumbnailUrl) return { valid: false, message: 'Upload authorization is missing. Please go back to details.' };
+    if (!session) return { valid: false, message: 'Upload authorization is missing. Please go back to details.' };
     return { valid: true, message: '' };
   };
 
   const updateProgressWithDelay = (value, message = null) => {
     setUploadProgress(prevProgress => Math.max(prevProgress, value));
     if (message) setStatusMessage(message);
+  };
+
+  const sendThumbnail = async (url) => {
+    const thumbnail = processedThumbnailFile || thumbnailFile;
+    if (uploadRef.current.thumbnail === thumbnail) return;
+    await VideoService.uploadFileToBlob(url, thumbnail, (progress) => {
+      updateProgressWithDelay(Math.floor(progress * 0.05));
+    });
+    uploadRef.current.thumbnail = thumbnail;
+  };
+
+  const sendVideo = async ({ videoId, videoUrl }) => {
+    const api = VideoService.videoUploadApi(videoId);
+    const current = uploadRef.current;
+    if (current.file !== videoFile) {
+      if (current.parts?.done) await api.abort();
+      Object.assign(current, { videoId, file: videoFile, parts: {} });
+    }
+    const onProgress = (progress) => updateProgressWithDelay(5 + Math.floor(progress * 0.94));
+
+    if (videoFile.size > PARTS_ABOVE_SIZE) {
+      abortRef.current = new AbortController();
+      await uploadInParts({
+        file: videoFile, api, onProgress, signal: abortRef.current.signal, state: current.parts,
+      });
+      return;
+    }
+    await VideoService.uploadFileToBlob(videoUrl, videoFile, onProgress);
+    await api.complete();
   };
 
   const handleFileUpload = async (e) => {
@@ -392,23 +433,16 @@ const UploadVideo = () => {
     if (thumbnailPreviewUrl) { URL.revokeObjectURL(thumbnailPreviewUrl); setThumbnailPreviewUrl(null); }
 
     try {
-      setUploadStage('video');
-      setStatusMessage(`Uploading video: ${videoFile.name}...`);
-      updateProgressWithDelay(1, 'Uploading video...');
-      
-      await VideoService.uploadFileToBlob(uploadUrls.videoUrl, videoFile, (progress) => {
-        updateProgressWithDelay(Math.min(Math.floor(progress * 0.7), 70), `Uploading video...`);
-      });
+      const continuing = uploadRef.current.parts?.done && uploadRef.current.file === videoFile;
+      const current = continuing ? session : await openSession();
 
-      updateProgressWithDelay(70, 'Video upload complete. Preparing thumbnail...');
-      
       setUploadStage('thumbnail');
-      const thumbnailToUpload = processedThumbnailFile || thumbnailFile;
-      setStatusMessage(`Uploading thumbnail: ${thumbnailToUpload.name}...`);
-      
-      await VideoService.uploadFileToBlob(uploadUrls.thumbnailUrl, thumbnailToUpload, (progress) => {
-        updateProgressWithDelay(70 + Math.min(Math.floor(progress * 0.3), 30), `Uploading thumbnail...`);
-      });
+      updateProgressWithDelay(1, 'Uploading thumbnail...');
+      await sendThumbnail(current.thumbnailUrl);
+
+      setUploadStage('video');
+      updateProgressWithDelay(5, `Uploading video: ${videoFile.name}...`);
+      await sendVideo(current);
 
       setUploadProgress(100);
       setUploadStage('complete');
@@ -417,6 +451,7 @@ const UploadVideo = () => {
       
       setTimeout(() => { setCurrentStep(3); }, 500);
     } catch (error) {
+      if (abortRef.current?.signal.aborted) return;
       console.error('File upload failed:', error);
       setUploadStatus('error');
       setStatusMessage(`Upload failed: ${error.message || 'An unknown error occurred during upload.'}`);
@@ -428,8 +463,8 @@ const UploadVideo = () => {
     setVideoFile(null);
     setThumbnailFile(null);
     setProcessedThumbnailFile(null);
-    setGeneratedFilename('');
-    setUploadUrls({ videoUrl: null, thumbnailUrl: null });
+    setSession(null);
+    uploadRef.current = {};
     setUploadStatus(null);
     setStatusMessage('');
     setUploadProgress(0);
@@ -462,7 +497,8 @@ const UploadVideo = () => {
     const files = e.dataTransfer.files;
     if (files.length > 0) {
       const file = files[0];
-      if (file.type.startsWith('video/') && file.size <= 500 * 1024 * 1024) {
+      const fileError = videoFileError(file);
+      if (!fileError) {
         if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
         setVideoFile(file);
         setUploadStatus(null);
@@ -474,7 +510,7 @@ const UploadVideo = () => {
         }
         generateThumbnailFromVideo(file);
       } else {
-        setStatusMessage(file.type.startsWith('video/') ? 'File exceeds 500MB limit.' : 'Please select a valid video file.');
+        setStatusMessage(fileError);
         setUploadStatus('error');
       }
     }
@@ -490,7 +526,6 @@ const UploadVideo = () => {
           id="title"
           value={formData.title}
           onChange={handleInputChange}
-          onBlur={generateAndSetFilename}
           placeholder="Enter a catchy title for your video"
           required
           maxLength={100}
@@ -584,10 +619,10 @@ const UploadVideo = () => {
               }`}
               onClick={() => videoInputRef.current?.click()}
             >
-              <input ref={videoInputRef} type="file" id="video" onChange={handleVideoChange} accept="video/*" className="hidden" />
+              <input ref={videoInputRef} type="file" id="video" onChange={handleVideoChange} accept={VIDEO_TYPES.join(',')} className="hidden" />
               <Video className="w-8 h-8 mx-auto mb-2 text-gray-400" />
               <p className="text-sm text-gray-300">Drag & drop video or click to browse</p>
-              <p className="text-xs text-gray-500 mt-1">MP4, MOV, AVI (max 500MB)</p>
+              <p className="text-xs text-gray-500 mt-1">MP4 or WebM, max 100 MB (under 20 MB plays best)</p>
             </div>
             {videoFile && (
               <p className="mt-2 text-xs text-green-400 flex items-center">
@@ -684,8 +719,8 @@ const UploadVideo = () => {
         <Button type="button" onClick={() => { setCurrentStep(1); setUploadStatus(null); setStatusMessage(''); }} disabled={uploadStatus === 'uploading'} className="border border-elevated-border bg-surface-600 text-gray-300 hover:bg-surface-500 focus:ring-0">
           <ArrowLeft className="mr-2 h-5 w-5" /> Back to Details
         </Button>
-        <Button type="submit" disabled={!videoFile || (!thumbnailFile && !processedThumbnailFile) || !uploadUrls.videoUrl || !uploadUrls.thumbnailUrl || uploadStatus === 'uploading'} className="bg-brand-600 hover:bg-brand-700 text-white disabled:opacity-50 focus:ring-0" isProcessing={uploadStatus === 'uploading'} processingSpinner={<Spinner size="sm" />}>
-          {uploadStatus === 'uploading' ? 'Uploading...' : isGeneratingThumb ? (<><Spinner size="sm" className="mr-2" /> Generating thumbnail...</>) : (<><UploadIcon className="mr-2 h-5 w-5" /> Start Upload</>)}
+        <Button type="submit" disabled={!videoFile || (!thumbnailFile && !processedThumbnailFile) || !session || uploadStatus === 'uploading'} className="bg-brand-600 hover:bg-brand-700 text-white disabled:opacity-50 focus:ring-0" isProcessing={uploadStatus === 'uploading'} processingSpinner={<Spinner size="sm" />}>
+          {uploadStatus === 'uploading' ? 'Uploading...' : isGeneratingThumb ? (<><Spinner size="sm" className="mr-2" /> Generating thumbnail...</>) : (<><UploadIcon className="mr-2 h-5 w-5" /> {uploadStatus === 'error' && uploadProgress > 0 ? 'Try Again' : 'Start Upload'}</>)}
         </Button>
       </div>
     </form>

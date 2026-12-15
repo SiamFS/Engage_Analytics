@@ -14,7 +14,7 @@ class VideoViewService:
         video = get_object_or_404(Video, id=video_id)
         
         # Check if this video is accessible
-        if video.visibility == "private" and (
+        if (video.visibility == "private" or video.upload_status != "completed") and (
             not user or not user.is_authenticated or video.uploader != user
         ):
             return video, None, False

@@ -234,7 +234,6 @@ FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:3000')
 
 CRONJOBS = [
     ('0 * * * *', 'django.core.management.call_command', ['check_video_privacy']),
-    ('0 6 * * *', 'django.core.management.call_command', ['run_emotion_analysis']),
 ]
 
 AUTH_USER_MODEL = 'api.User'
@@ -252,14 +251,19 @@ FIREBASE_AUTH_PROVIDER_X509_CERT_URL = os.getenv("FIREBASE_AUTH_PROVIDER_X509_CE
 FIREBASE_CLIENT_X509_CERT_URL = os.getenv("FIREBASE_CLIENT_X509_CERT_URL")
 FIREBASE_UNIVERSE_DOMAIN = os.getenv("FIREBASE_UNIVERSE_DOMAIN", "googleapis.com")
 
-# Azure Storage Configuration
-AZURE_STORAGE_ACCOUNT_NAME = os.getenv('AZURE_STORAGE_ACCOUNT_NAME')
-AZURE_STORAGE_ACCOUNT_KEY = os.getenv('AZURE_STORAGE_ACCOUNT_KEY')
-AZURE_VIDEO_CONTAINER_NAME = os.getenv('AZURE_VIDEO_CONTAINER_NAME')
-AZURE_THUMBNAIL_CONTAINER_NAME = os.getenv('AZURE_THUMBNAIL_CONTAINER_NAME')
-AZURE_WEBCAM_CONTAINER_NAME = os.getenv('AZURE_WEBCAM_CONTAINER_NAME')
+# Backblaze B2 Storage Configuration
+B2_ENDPOINT_URL = os.getenv('B2_ENDPOINT_URL')
+B2_KEY_ID = os.getenv('B2_KEY_ID')
+B2_APPLICATION_KEY = os.getenv('B2_APPLICATION_KEY')
+B2_VIDEO_BUCKET = os.getenv('B2_VIDEO_BUCKET')
+B2_THUMBNAIL_BUCKET = os.getenv('B2_THUMBNAIL_BUCKET')
+B2_WEBCAM_BUCKET = os.getenv('B2_WEBCAM_BUCKET')
 
-# Azure SAS token expiry (hours)
+# Presigned URL expiry (hours)
+STORAGE_UPLOAD_EXPIRY_HOURS = 1
+VIDEO_VIEW_EXPIRY_HOURS = 3
+RECORDING_VIEW_EXPIRY_HOURS = 0.25
+
 if sentry_sdk and ENVIRONMENT == 'PROD' and os.getenv('SENTRY_DSN'):
     sentry_sdk.init(
         dsn=os.getenv('SENTRY_DSN'),
@@ -267,15 +271,16 @@ if sentry_sdk and ENVIRONMENT == 'PROD' and os.getenv('SENTRY_DSN'):
         send_default_pii=False,
     )
 
-AZURE_SAS_UPLOAD_EXPIRY_HOURS = 1
-AZURE_SAS_VIEW_EXPIRY_HOURS = 48
-
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 
-# Emotion analysis (Hugging Face serverless inference)
-HF_API_TOKEN = os.getenv('HF_API_TOKEN')
+# Emotion analysis (runs in .github/workflows/emotion-analysis.yml)
 HF_EMOTION_MODEL = os.getenv('HF_EMOTION_MODEL', 'trpakov/vit-face-expression')
+HF_EMOTION_MODEL_REVISION = os.getenv(
+    'HF_EMOTION_MODEL_REVISION', 'ef0bc6fc34241b6587e7e009e7711357be28c024'
+)
+GITHUB_ANALYSIS_TOKEN = os.getenv('GITHUB_ANALYSIS_TOKEN')
+GITHUB_REPO = os.getenv('GITHUB_REPO', 'SiamFS/Engage_Analytics')
 ANALYSIS_FRAME_RATE = int(os.getenv('ANALYSIS_FRAME_RATE', '1'))
 ANALYSIS_MAX_FRAMES = int(os.getenv('ANALYSIS_MAX_FRAMES', '600'))
 

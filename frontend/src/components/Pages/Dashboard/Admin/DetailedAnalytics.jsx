@@ -6,7 +6,7 @@ import {
   PieChart, Pie, Cell, Tooltip as RTooltip, Legend,
   LineChart, Line, XAxis, YAxis, CartesianGrid
 } from 'recharts';
-import VideoService from '../../../../utils/VideoService';
+import VideoService, { RECORDINGS_PAGE_SIZE } from '../../../../utils/VideoService';
 import { AuthContext } from '../../../../contexts/AuthProvider/AuthProvider';
 
 const EMOTIONS = [
@@ -31,6 +31,8 @@ const DetailedAnalytics = () => {
   const [selectedVideoId, setSelectedVideoId] = useState(null);
   const [summary, setSummary] = useState(null);
   const [recordings, setRecordings] = useState([]);
+  const [hasMoreRecordings, setHasMoreRecordings] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [runStatus, setRunStatus] = useState(null);
   const [isRunning, setIsRunning] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -38,6 +40,8 @@ const DetailedAnalytics = () => {
   const [expanded, setExpanded] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+
+  const failureReason = recordings.find(r => r.analysis_error)?.analysis_error;
 
   const handleDeleteRecording = async () => {
     if (!deleteTarget) return;
@@ -56,6 +60,8 @@ const DetailedAnalytics = () => {
 
   const pollTimerRef = useRef(null);
   const mountedRef = useRef(true);
+  const selectedVideoIdRef = useRef(null);
+  selectedVideoIdRef.current = selectedVideoId;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -106,6 +112,7 @@ const DetailedAnalytics = () => {
       if (!mountedRef.current) return;
       setSummary(summaryData);
       setRecordings(recordingsData);
+      setHasMoreRecordings(recordingsData.length === RECORDINGS_PAGE_SIZE);
     } catch (err) {
       console.error('Error loading emotion analytics:', err);
       if (!mountedRef.current) return;
@@ -114,6 +121,25 @@ const DetailedAnalytics = () => {
       if (mountedRef.current) {
         setLoading(false);
       }
+    }
+  };
+
+  const loadMoreRecordings = async () => {
+    const videoId = selectedVideoId;
+    setLoadingMore(true);
+    try {
+      const more = await VideoService.getVideoEmotionRecordings(videoId, recordings.length);
+      if (!mountedRef.current || selectedVideoIdRef.current !== videoId) return;
+      setRecordings(prev => {
+        const known = new Set(prev.map(r => r.recording_id));
+        return [...prev, ...more.filter(r => !known.has(r.recording_id))];
+      });
+      setHasMoreRecordings(more.length === RECORDINGS_PAGE_SIZE);
+    } catch (err) {
+      console.error('Error loading more recordings:', err);
+      if (mountedRef.current) setError(err.message || 'Failed to load more recordings');
+    } finally {
+      if (mountedRef.current) setLoadingMore(false);
     }
   };
 
@@ -271,12 +297,15 @@ const DetailedAnalytics = () => {
                   <p>Recordings ready for analysis: <span className="text-green-400 font-medium">{summary.completed_recordings}</span></p>
                 )}
                 {summary.failed_recordings > 0 && (
-                  <p className="text-red-400">Failed analyses: <span className="font-medium">{summary.failed_recordings}</span> — check the table below for error details</p>
+                  <p className="text-red-400">Failed analyses: <span className="font-medium">{summary.failed_recordings}</span>{failureReason && ` — ${failureReason}`}</p>
+                )}
+                {summary.pending_recordings > 0 && (
+                  <p className="text-blue-400">Waiting for analysis: <span className="font-medium">{summary.pending_recordings}</span></p>
                 )}
                 {summary.no_faces_recordings > 0 && (
                   <p className="text-yellow-400">No faces detected: <span className="font-medium">{summary.no_faces_recordings}</span> — analysis ran but found no face in webcam. Ensure proper lighting and face visibility.</p>
                 )}
-                {summary.total_recordings > 0 && summary.completed_recordings === 0 && (
+                {summary.total_recordings > 0 && !summary.completed_recordings && !summary.failed_recordings && !summary.pending_recordings && (
                   <p className="text-yellow-400">No recordings are fully uploaded yet. Ensure the green checkmark appears after recording.</p>
                 )}
               </div>
@@ -366,7 +395,7 @@ const DetailedAnalytics = () => {
             <h3 className="text-lg font-medium text-white mb-4 flex items-center">
               <UserRound size={18} className="mr-2" /> Per-Person Breakdown
               <span className="ml-2 text-sm text-gray-400 font-normal">
-                ({recordings.length} recordings)
+                ({summary?.total_recordings ?? recordings.length} recordings)
               </span>
             </h3>
             {recordings.length === 0 ? (
@@ -507,6 +536,11 @@ const DetailedAnalytics = () => {
                   })}
                 </Table.Body>
               </Table>
+            )}
+            {hasMoreRecordings && (
+              <Button color="gray" size="sm" onClick={loadMoreRecordings} disabled={loadingMore} className="mx-auto mt-4">
+                {loadingMore ? 'Loading...' : 'Load more'}
+              </Button>
             )}
           </Card>
         </div>

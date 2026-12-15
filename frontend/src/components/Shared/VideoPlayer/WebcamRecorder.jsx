@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useCallback, forwardRef, useImperativeHandle } from 'react';
+import { useRef, useState, useEffect, forwardRef, useImperativeHandle } from 'react';
 import PropTypes from 'prop-types';
 import { Modal, Button, Alert, Select } from 'flowbite-react';
 import { Camera, CameraOff, Info, RefreshCw, SwitchCamera, Eye, EyeOff, ArrowLeft, CheckCircle } from 'lucide-react';
@@ -6,25 +6,63 @@ import { useNavigate } from 'react-router-dom';
 import VideoService from '../../../utils/VideoService';
 import { FaceTracker } from '../../../utils/FaceTracker';
 import { useToast } from '../../../utils/ToastService';
+import { FaceGate } from '../../../utils/faceGate';
+import { RecordingSession } from '../../../utils/recordingSession';
+import { uploadSegments } from '../../../utils/recordingUpload';
 
 const STORAGE_KEY = 'wc_recording_indicator_visible';
 const CONSENT_KEY = 'wc_webcam_consent';
 const FACE_PRE_CHECK_LONG_MS = 5000;
 const FACE_PRE_CHECK_SHORT_MS = 2000;
 const FACE_PRE_CHECK_DURATION_THRESHOLD = 15;
-const FACE_MISSED_THRESHOLD = 3;
 
 const VIRTUAL_CAMERA_KEYWORDS = ['obs', 'virtual', 'ndi', 'manycam', 'snap camera', 'epoccam', 'ivcam', 'youcam', 'splitcam', 'mmhmm', 'logi tune'];
+
+const CAMERA_ERRORS = {
+  NotAllowedError: 'Camera access is blocked. Allow it in your browser settings and try again.',
+  SecurityError: 'Camera access is blocked. Allow it in your browser settings and try again.',
+  NotReadableError: 'Camera may be in use by another application.',
+  OverconstrainedError: 'This camera is not available any more.',
+  NotFoundError: 'No camera found or camera is disabled.',
+  AbortError: 'Camera access was aborted.',
+};
 
 const computePreCheckMs = (duration) => {
   if (!duration || Number.isNaN(duration) || duration <= 0) return FACE_PRE_CHECK_LONG_MS;
   return duration <= FACE_PRE_CHECK_DURATION_THRESHOLD ? FACE_PRE_CHECK_SHORT_MS : FACE_PRE_CHECK_LONG_MS;
 };
 
+const getStoredConsent = () => {
+  try { return localStorage.getItem(CONSENT_KEY); } catch { return null; }
+};
+
+const setStoredConsent = (value) => {
+  try { localStorage.setItem(CONSENT_KEY, value); } catch { /* ignore */ }
+};
+
+const stopStream = (stream) => stream?.getTracks().forEach((track) => track.stop());
+
+const listCameras = async () => {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  return devices.filter((device) => device.kind === 'videoinput');
+};
+
+const isVirtualCamera = ({ label = '' }) =>
+  VIRTUAL_CAMERA_KEYWORDS.some((keyword) => label.toLowerCase().includes(keyword));
+
+const queryCameraPermission = async () => {
+  try {
+    return (await navigator.permissions.query({ name: 'camera' })).state;
+  } catch {
+    return 'prompt';
+  }
+};
+
 const WebcamRecorder = forwardRef(({ 
   isVideoPlaying, 
   videoId,
   videoDuration,
+  getAdTime,
   onPermissionChange,
   onError,
   showControls,
@@ -35,15 +73,19 @@ const WebcamRecorder = forwardRef(({
   const { toasts, addToast, dismissToast, clearToasts } = useToast();
   const [webcamPermission, setWebcamPermission] = useState('pending'); 
   const [showPermissionModal, setShowPermissionModal] = useState(false);
-  const [isRecording, setIsRecording] = useState(false);
-  const [isPaused, setIsPaused] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const [stream, setStream] = useState(null);
+  const [recorderState, setRecorderState] = useState('idle');
+  const [isFaceBlocked, setIsFaceBlocked] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
   const [uploadComplete, setUploadComplete] = useState(false);
+  const [pointsEarned, setPointsEarned] = useState(0);
   const [videoDevices, setVideoDevices] = useState([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [showDeviceSelector, setShowDeviceSelector] = useState(false);
+  const [hasExistingRecording, setHasExistingRecording] = useState(false);
   const [showRecordingIndicator, setShowRecordingIndicator] = useState(() => {
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
@@ -53,22 +95,36 @@ const WebcamRecorder = forwardRef(({
     }
   });
 
-  const [faceTrackerReady, setFaceTrackerReady] = useState(false);
-  const [faceTrackerFailed, setFaceTrackerFailed] = useState(false);
-  const [facePreCheckDone, setFacePreCheckDone] = useState(false);
-  const [faceAway, setFaceAway] = useState(false);
-  const [hasExistingRecording, setHasExistingRecording] = useState(false);
-  
   const webcamRef = useRef(null);
-  const mediaRecorderRef = useRef(null);
-  const chunksRef = useRef([]);
   const streamRef = useRef(null);
-  const recordingTimeoutRef = useRef(null);
-  const pendingBlobRef = useRef(null);
-  const mountedRef = useRef(true);
-  const recordingCompletedRef = useRef(false);
-  const faceTrackerRef = useRef(null);
-  const facePreCheckTimerRef = useRef(null);
+  const cameraRequestRef = useRef(0);
+  const pendingSegmentsRef = useRef([]);
+  const gateToastRef = useRef(null);
+  const latestRef = useRef({});
+  latestRef.current = { getAdTime, videoDuration, hasExistingRecording, onFaceBlockedChange };
+
+  const [session] = useState(() => new RecordingSession({
+    getAdTime: () => latestRef.current.getAdTime(),
+    onStateChange: setRecorderState,
+  }));
+
+  const [faceGate] = useState(() => new FaceGate((state, previous) => {
+    const isBlocked = faceGate.isBlocked;
+    setIsFaceBlocked(isBlocked);
+    latestRef.current.onFaceBlockedChange?.(isBlocked);
+
+    dismissToast(gateToastRef.current);
+    if (state === 'checking') {
+      gateToastRef.current = addToast('Position your face in the center of the camera', 'info', 8000);
+    } else if (state === 'away') {
+      gateToastRef.current = addToast('Face not detected — video paused', 'warning', 0);
+    } else if (previous === 'away') {
+      gateToastRef.current = addToast('Resumed', 'success', 2000);
+    } else if (state === 'skipped') {
+      gateToastRef.current = addToast('Face not detected — verification skipped', 'warning', 5000);
+    }
+  }));
+
   const [pipPos, setPipPos] = useState({ x: 16, y: 72 });
   const pipPosRef = useRef(pipPos);
   pipPosRef.current = pipPos;
@@ -104,857 +160,233 @@ const WebcamRecorder = forwardRef(({
       document.body.style.userSelect = '';
     };
   }, []);
-  const faceWasMetRef = useRef(true);
-  const facePreCheckDoneRef = useRef(false);
-  const handleFaceResultRef = useRef(null);
-  const faceAwayRef = useRef(false);
-  const awayToastIdRef = useRef(null);
-  const preCheckToastIdRef = useRef(null);
-  const missedFramesRef = useRef(0);
-  
 
-  useImperativeHandle(ref, () => ({
-    stopAndUploadRecording: async () => {
-      console.log('Stopping and uploading webcam recording...');
-      return stopAndUploadRecording();
-    }
-  }));
-  
-  const getStoredConsent = () => {
-    try { return localStorage.getItem(CONSENT_KEY); } catch { return null; }
+  const closeCamera = () => {
+    cameraRequestRef.current += 1;
+    session.finishSegment();
+    stopStream(streamRef.current);
+    streamRef.current = null;
+    setStream(null);
   };
 
-  const setStoredConsent = (value) => {
-    try { localStorage.setItem(CONSENT_KEY, value); } catch { /* ignore */ }
+  const refreshCameras = async () => {
+    const cameras = await listCameras().catch(() => []);
+    setVideoDevices(cameras);
+    setSelectedDeviceId((current) => (
+      cameras.some(({ deviceId }) => deviceId === current) ? current : cameras[0]?.deviceId || ''
+    ));
+    return cameras;
   };
 
-  const checkExistingRecording = useCallback(async (vid) => {
-    try {
-      const list = await VideoService.getUserWebcamRecordings();
-      const exists = Array.isArray(list) && list.some(r => Number(r.video_id) === Number(vid));
-      recordingCompletedRef.current = exists;
-      setHasExistingRecording(exists);
-      if (exists) {
-        addToast('You already recorded for this video — rewards still active', 'info', 4000);
-      }
-    } catch {
-      recordingCompletedRef.current = false;
-      setHasExistingRecording(false);
+  const openDeviceSelector = async () => {
+    if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+    await refreshCameras();
+    setShowDeviceSelector(true);
+  };
+
+  const handleCameraLost = () => {
+    closeCamera();
+    openDeviceSelector();
+  };
+
+  const startCamera = async (deviceId = '') => {
+    closeCamera();
+    const request = cameraRequestRef.current;
+    const opened = await navigator.mediaDevices.getUserMedia({
+      video: {
+        ...(deviceId && { deviceId: { exact: deviceId } }),
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+      },
+      audio: false,
+    });
+    if (request !== cameraRequestRef.current) {
+      stopStream(opened);
+      return;
     }
-  }, [addToast]);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    checkExistingRecording(videoId);
+    streamRef.current = opened;
+    const [track] = opened.getVideoTracks();
+    track.onended = handleCameraLost;
+    setSelectedDeviceId(track.getSettings().deviceId || deviceId);
+    const cameras = await refreshCameras();
+    if (request !== cameraRequestRef.current) return;
 
-    const stored = getStoredConsent();
-    if (stored === 'denied') {
+    if (isVirtualCamera(track)) {
+      addToast('Software camera detected — quality may vary', 'warning', 6000);
+    }
+    setStoredConsent('granted');
+    setCameraError('');
+    setWebcamPermission('granted');
+    setShowPermissionModal(false);
+    setShowDeviceSelector(false);
+    if (cameras.length > 0) setStream(opened);
+  };
+
+  const handleCameraError = (error) => {
+    console.error('Camera error:', error);
+    const message = CAMERA_ERRORS[error.name] || 'Unknown error accessing webcam.';
+    closeCamera();
+    setCameraError(message);
+    setWebcamPermission('denied');
+    setShowDeviceSelector(false);
+    if (error.name === 'NotAllowedError') {
+      setStoredConsent('denied');
       setShowPermissionModal(true);
-    } else if (stored === 'granted') {
-      setWebcamPermission('granted');
-      initWebcamAfterPermission().catch(() => {
-        setStoredConsent(null);
-        checkWebcamPermission();
-      });
     } else {
-      checkWebcamPermission();
-    }
-
-    return () => {
-      mountedRef.current = false;
-      if (recordingTimeoutRef.current) {
-        clearTimeout(recordingTimeoutRef.current);
-      }
-      if (facePreCheckTimerRef.current) {
-        clearTimeout(facePreCheckTimerRef.current);
-      }
-      if (faceTrackerRef.current) {
-        faceTrackerRef.current.destroy();
-        faceTrackerRef.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    checkExistingRecording(videoId);
-  }, [videoId, checkExistingRecording]);
-
-  const initWebcamAfterPermission = async (existingStream = null) => {
-    const devices = await getVideoDevices(existingStream);
-    if (selectedDeviceId || devices.length >= 1) {
-      try {
-        await setupWebcam(selectedDeviceId || devices[0]?.deviceId);
-      } catch (deviceErr) {
-        handleDeviceError(deviceErr);
-      }
+      addToast(message, 'error', 8000);
     }
   };
 
   useEffect(() => {
-    return () => {
-      stopAndCleanupWebcam();
-    };
-  }, []);
-
-  const shouldRecord = isVideoPlaying && (
-    !faceTrackerReady ||
-    faceTrackerFailed ||
-    !facePreCheckDone ||
-    !faceAway
-  );
-
-  useEffect(() => {
-    if (webcamPermission !== 'granted') return;
-
-    if (shouldRecord && !isRecording) {
-      startRecording();
-    } else if (shouldRecord && isRecording && isPaused) {
-      resumeRecording();
-    } else if (!shouldRecord && isRecording && !isPaused) {
-      pauseRecording();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shouldRecord, webcamPermission, isRecording, isPaused]);
-  
-  // This function gets a single label for a device
-  const getDeviceLabel = async (deviceId) => {
-    try {
-
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { deviceId: { exact: deviceId } }
-      });
-      
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const device = devices.find(d => d.deviceId === deviceId);
-      
-      stream.getTracks().forEach(track => track.stop());
-      
-      return device?.label || `Camera ${deviceId.slice(0, 4)}`;
-    } catch (error) {
-      console.error('Error getting device label:', error);
-      return `Camera ${deviceId.slice(0, 4)}`;
-    }
-  };
-  
- 
-  const getVideoDevices = async (existingStream = null) => {
-    try {
-      let stream = existingStream;
-      if (!stream) {
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        } catch {
-          stream = null;
-        }
-      }
-
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const videoInputs = devices.filter(device => device.kind === 'videoinput');
-
-      if (stream && !existingStream) {
-        stream.getTracks().forEach(track => track.stop());
-      }
-
-      const enhancedDevices = await Promise.all(
-        videoInputs.map(async (device) => {
-          if (!device.label) {
-            const label = await getDeviceLabel(device.deviceId);
-            return { ...device, label };
-          }
-          return device;
-        })
-      );
-
-      setVideoDevices(enhancedDevices);
-
-      const hasVirtual = enhancedDevices.some(d =>
-        VIRTUAL_CAMERA_KEYWORDS.some(kw => (d.label || '').toLowerCase().includes(kw))
-      );
-      if (hasVirtual) {
-        addToast('Software camera detected — quality may vary', 'warning', 6000);
-      }
-
-      if (enhancedDevices.length === 1) {
-        setSelectedDeviceId(enhancedDevices[0].deviceId);
-        return enhancedDevices;
-      } else if (enhancedDevices.length > 1) {
-        if (!selectedDeviceId) {
-          setSelectedDeviceId(enhancedDevices[0].deviceId);
-        }
-        return enhancedDevices;
-      }
-
-      return enhancedDevices;
-    } catch (error) {
-      console.error('Error enumerating devices:', error);
-      return [];
-    }
-  };
-  
-  const checkWebcamPermission = async () => {
-    const stored = getStoredConsent();
-    if (stored === 'denied') {
-      setWebcamPermission('denied');
-      if (onPermissionChange) onPermissionChange('denied');
-      return;
-    }
-    if (stored === 'granted') {
-      setWebcamPermission('granted');
-      await initWebcamAfterPermission();
-      if (onPermissionChange) onPermissionChange('granted');
-      return;
-    }
-
-    try {
-      let permissionState = 'prompt';
-      try {
-        const result = await navigator.permissions.query({ name: 'camera' });
-        permissionState = result.state;
-      } catch {
-        // Permissions API unsupported — fall through to modal
-      }
-
-      if (permissionState === 'granted') {
-        setWebcamPermission('granted');
-        setStoredConsent('granted');
-        await initWebcamAfterPermission();
-        if (onPermissionChange) onPermissionChange('granted');
-      } else if (permissionState === 'prompt') {
+    let isCurrent = true;
+    const prepare = async () => {
+      const consent = getStoredConsent() || await queryCameraPermission();
+      if (!isCurrent) return;
+      if (consent === 'granted') {
+        await startCamera().catch(handleCameraError);
+      } else if (consent === 'denied' && !getStoredConsent()) {
+        setStoredConsent('denied');
+        setWebcamPermission('denied');
+      } else {
         setShowPermissionModal(true);
-      } else {
-        setWebcamPermission('denied');
-        setStoredConsent('denied');
-        if (onPermissionChange) onPermissionChange('denied');
       }
-    } catch (error) {
-      console.error('Error in checkWebcamPermission:', error);
-      setShowPermissionModal(true);
-    }
-  };
-  
-  const requestWebcamPermission = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: false
-      });
+    };
+    prepare();
 
-      setStoredConsent('granted');
-      const devices = await getVideoDevices(stream);
-      stream.getTracks().forEach(track => track.stop());
-
-      if (devices.length > 0) {
-        setWebcamPermission('granted');
-        setShowPermissionModal(false);
-
-        if (devices.length >= 1) {
-          setSelectedDeviceId(devices[0].deviceId);
-          await setupWebcam(devices[0].deviceId);
-          if (onPermissionChange) onPermissionChange('granted');
-        }
-      } else {
-        throw new Error('No camera devices found');
-      }
-    } catch (error) {
-      if (error.name === 'NotAllowedError') {
-        setWebcamPermission('denied');
-        setStoredConsent('denied');
-        if (onPermissionChange) onPermissionChange('denied');
-      } else {
-        handleDeviceError(error);
-      }
-    }
-  };
-
-  const handleFaceResult = useCallback((result) => {
-    if (!mountedRef.current) return;
-
-    const criteria = result.faceCriteriaMet !== undefined ? result.faceCriteriaMet : true;
-    const isCurrentlyAway = faceAwayRef.current;
-    const preCheckDone = facePreCheckDoneRef.current;
-
-    if (!preCheckDone) {
-      if (criteria) {
-        if (preCheckToastIdRef.current !== null) {
-          dismissToast(preCheckToastIdRef.current);
-          preCheckToastIdRef.current = null;
-        }
-        setFacePreCheckDone(true);
-        facePreCheckDoneRef.current = true;
-        faceAwayRef.current = false;
-        if (onFaceBlockedChange) onFaceBlockedChange(false);
-        if (facePreCheckTimerRef.current) {
-          clearTimeout(facePreCheckTimerRef.current);
-          facePreCheckTimerRef.current = null;
-        }
-      }
-      return;
-    }
-
-    if (criteria) {
-      missedFramesRef.current = 0;
-      if (isCurrentlyAway) {
-        setFaceAway(false);
-        faceAwayRef.current = false;
-        if (awayToastIdRef.current !== null) {
-          dismissToast(awayToastIdRef.current);
-          awayToastIdRef.current = null;
-        }
-        addToast('Resumed', 'success', 2000);
-        if (onFaceBlockedChange) onFaceBlockedChange(false);
-      }
-      faceWasMetRef.current = true;
-    } else {
-      missedFramesRef.current++;
-      if (missedFramesRef.current >= FACE_MISSED_THRESHOLD && !isCurrentlyAway) {
-        setFaceAway(true);
-        faceAwayRef.current = true;
-        awayToastIdRef.current = addToast(
-          'Face not detected — video paused',
-          'warning',
-          0
-        );
-        if (onFaceBlockedChange) onFaceBlockedChange(true);
-      }
-    }
-  }, [dismissToast, addToast, onFaceBlockedChange]);
+    return () => {
+      isCurrent = false;
+      closeCamera();
+      session.discard();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
-    handleFaceResultRef.current = handleFaceResult;
-  }, [handleFaceResult]);
+    onPermissionChange?.(webcamPermission);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webcamPermission]);
 
-  const initFaceTracker = async () => {
-    try {
-      if (faceTrackerRef.current) {
-        faceTrackerRef.current.destroy();
-        faceTrackerRef.current = null;
-      }
+  useEffect(() => {
+    let isCurrent = true;
+    setHasExistingRecording(false);
+    VideoService.getUserWebcamRecordings(videoId).then((recordings) => {
+      if (!isCurrent || !recordings.some((r) => r.upload_status === 'completed')) return;
+      session.discard();
+      setHasExistingRecording(true);
+      addToast('You already earned your reward for this ad', 'info', 4000);
+    });
+    return () => {
+      isCurrent = false;
+      session.discard();
+    };
+  }, [videoId, session, addToast]);
 
-      if (!webcamRef.current) {
-        console.warn('[FaceTracker] No video element available');
-        setFaceTrackerFailed(true);
-        return;
-      }
+  const pipVisible = webcamPermission === 'granted' && videoDevices.length > 0;
 
-      const preCheckMs = computePreCheckMs(videoDuration);
+  useEffect(() => {
+    const preview = webcamRef.current;
+    if (!stream || !pipVisible || !preview) return undefined;
 
-      const tracker = new FaceTracker({
-        preCheckTimeoutMs: preCheckMs,
-      });
+    let isCurrent = true;
+    let preCheckTimer = null;
+    const tracker = new FaceTracker();
+    preview.srcObject = stream;
 
-      const ok = await tracker.init();
-      if (!ok) {
-        console.warn('[FaceTracker] Model failed to load — running without face verification');
-        setFaceTrackerFailed(true);
-        setFacePreCheckDone(true);
-        faceAwayRef.current = false;
-        if (onFaceBlockedChange) onFaceBlockedChange(false);
+    tracker.init().then((isReady) => {
+      if (!isCurrent) return;
+      if (!isReady) {
         addToast('Face verification unavailable — rewards still active', 'info', 4000);
         return;
       }
-
-      faceTrackerRef.current = tracker;
-      setFaceTrackerReady(true);
-
-      faceWasMetRef.current = false;
-      faceAwayRef.current = true;
-      if (onFaceBlockedChange) onFaceBlockedChange(true);
-
-      preCheckToastIdRef.current = addToast(
-        'Position your face in the center of the camera',
-        'info',
-        8000
+      faceGate.start();
+      tracker.start(
+        preview,
+        (result) => faceGate.result(result, performance.now()),
+        () => faceGate.open(),
       );
-
-      tracker.start(webcamRef.current, (result) => {
-        if (handleFaceResultRef.current) {
-          handleFaceResultRef.current(result);
-        }
-      });
-
-      facePreCheckTimerRef.current = setTimeout(() => {
-        if (mountedRef.current && !facePreCheckDoneRef.current) {
-          if (preCheckToastIdRef.current !== null) {
-            dismissToast(preCheckToastIdRef.current);
-            preCheckToastIdRef.current = null;
-          }
-          setFacePreCheckDone(true);
-          facePreCheckDoneRef.current = true;
-          addToast('Face not detected — verification skipped', 'warning', 5000);
-        }
-      }, preCheckMs);
-    } catch (err) {
-      console.warn('[FaceTracker] Init error:', err);
-      setFaceTrackerFailed(true);
-      setFacePreCheckDone(true);
-      faceAwayRef.current = false;
-      if (onFaceBlockedChange) onFaceBlockedChange(false);
-    }
-  };
-
-  const handleDeviceError = (error) => {
-    console.error('Device error:', error);
-    let errorMessage = 'Unknown error accessing webcam.';
-    
-    if (error.name === 'NotReadableError') {
-      errorMessage = 'Camera may be in use by another application.';
-    } else if (error.name === 'OverconstrainedError') {
-      errorMessage = 'Camera settings not supported.';
-    } else if (error.name === 'NotFoundError') {
-      errorMessage = 'No camera found or camera is disabled.';
-    } else if (error.name === 'AbortError') {
-      errorMessage = 'Camera access was aborted.';
-    } else if (error.name === 'SecurityError') {
-      errorMessage = 'Camera access blocked — check browser permissions.';
-    }
-
-    stopAndCleanupWebcam();
-    setWebcamPermission('denied');
-    setStoredConsent('denied');
-    if (onPermissionChange) onPermissionChange('denied');
-    addToast(errorMessage, 'error', 8000);
-  };
-  
-  const handleDeviceSelection = async (deviceId) => {
-    try {
-      console.log('Selecting device:', deviceId);
-
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach(track => track.stop());
-        streamRef.current = null;
-      }
-      
-      setSelectedDeviceId(deviceId);
-      await setupWebcam(deviceId);
-      setShowDeviceSelector(false);
-    } catch (error) {
-      console.error('Error switching camera:', error);
-      handleDeviceError(error);
-    }
-  };
-  
-  const setupWebcam = async (deviceId) => {
-    if (!deviceId) {
-      console.error('No device ID provided to setupWebcam');
-      return;
-    }
-    
-    try {
-      console.log('Setting up webcam with device ID:', deviceId);
-
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach(track => track.stop());
-        streamRef.current = null;
-      }
-      
-
-      let constraints = {
-        video: {
-          deviceId: { exact: deviceId },
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-        },
-        audio: false
-      };
-      
-      console.log('Attempting to access webcam with constraints:', constraints);
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      
-      if (!mountedRef.current) {
-        stream.getTracks().forEach(track => track.stop());
-        return;
-      }
-      
-      streamRef.current = stream;
-      
-      // Detect manual permission revocation (browser UI, right-click → disable)
-      stream.getVideoTracks().forEach(track => {
-        track.onended = () => {
-          if (!mountedRef.current) return;
-          stopAndCleanupWebcam();
-          setShowDeviceSelector(true);
-        };
-      });
-      
-      if (webcamRef.current) {
-        webcamRef.current.srcObject = stream;
-      }
-      
-      setFaceTrackerReady(false);
-      setFaceTrackerFailed(false);
-      setFacePreCheckDone(false);
-      setFaceAway(false);
-      faceAwayRef.current = false;
-      missedFramesRef.current = 0;
-      faceWasMetRef.current = true;
-
-      initFaceTracker();
-
-      if (isVideoPlaying && !recordingCompletedRef.current && !isRecording) {
-        startRecording();
-      }
-
-      return stream;
-    } catch (error) {
-      console.error('Error accessing webcam:', error);
-      throw error;
-    }
-  };
-  
-  const startRecording = () => {
-    if (!streamRef.current) {
-      console.error('Cannot start recording: No active stream');
-      return;
-    }
-    if (recordingCompletedRef.current) return;
-    
-    try {
-  
-      if (mediaRecorderRef.current) {
-        if (mediaRecorderRef.current.state !== 'inactive') {
-          mediaRecorderRef.current.stop();
-        }
-        mediaRecorderRef.current = null;
-      }
-      
-
-      chunksRef.current = [];
-      
-      // Create a new MediaRecorder
-      const options = { videoBitsPerSecond: 2500000 }; // 2.5 Mbps
-  
-      try {
-        if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9')) {
-          options.mimeType = 'video/webm;codecs=vp9';
-        } else if (MediaRecorder.isTypeSupported('video/webm;codecs=vp8')) {
-          options.mimeType = 'video/webm;codecs=vp8';
-        } else if (MediaRecorder.isTypeSupported('video/webm')) {
-          options.mimeType = 'video/webm';
-        }
-      } catch (e) {
-        console.warn('Error checking codec support:', e);
-      }
-      
-      mediaRecorderRef.current = new MediaRecorder(streamRef.current, options);
-
-      mediaRecorderRef.current.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          chunksRef.current.push(event.data);
-        }
-      };
-      
-      mediaRecorderRef.current.onerror = (event) => {
-        console.error('MediaRecorder error:', event);
-        if (onError) onError('Recording error: ' + (event.error?.message || 'Unknown error'));
-      };
-      
-      // Start recording with 1-second chunks
-      mediaRecorderRef.current.start(1000);
-      
-      // Set state to recording
-      setIsRecording(true);
-      setIsPaused(false);
-      console.log('Webcam recording started');
-      
-      // Clear any stale timeout ref
-      if (recordingTimeoutRef.current) {
-        clearTimeout(recordingTimeoutRef.current);
-        recordingTimeoutRef.current = null;
-      }
-      
-    } catch (error) {
-      console.error('Error starting recording:', error);
-      if (onError) onError('Failed to start recording: ' + error.message);
-    }
-  };
-  
-  const pauseRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-      try {
-        mediaRecorderRef.current.pause();
-        setIsPaused(true);
-        console.log('Webcam recording paused');
-       
-        if (recordingTimeoutRef.current) {
-          clearTimeout(recordingTimeoutRef.current);
-          recordingTimeoutRef.current = null;
-        }
-      } catch (error) {
-        console.error('Error pausing recording:', error);
-      }
-    }
-  };
-  
-  const resumeRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'paused') {
-      try {
-        mediaRecorderRef.current.resume();
-        setIsPaused(false);
-        console.log('Webcam recording resumed');
-        
-        // Clear any stale timeout ref
-        if (recordingTimeoutRef.current) {
-          clearTimeout(recordingTimeoutRef.current);
-          recordingTimeoutRef.current = null;
-        }
-      } catch (error) {
-        console.error('Error resuming recording:', error);
-      }
-    }
-  };
-  
-  const stopAndUploadRecording = async () => {
-    // Clear any existing timeouts
-    if (recordingTimeoutRef.current) {
-      clearTimeout(recordingTimeoutRef.current);
-      recordingTimeoutRef.current = null;
-    }
-    
-    if (!mediaRecorderRef.current) {
-      onUploadFlowDone && onUploadFlowDone();
-      return Promise.resolve();
-    }
-    
-    return new Promise((resolve, reject) => {
-      const handleStop = async () => {
-        try {
-          await new Promise(r => setTimeout(r, 500));
-          
-          const recordingBlob = new Blob(chunksRef.current, { type: 'video/webm' });
-          
-          if (recordingBlob.size > 0) {
-            console.log(`Recording stopped with ${chunksRef.current.length} chunks, size: ${recordingBlob.size} bytes`);
-            pendingBlobRef.current = recordingBlob;
-            await uploadRecording(recordingBlob);
-            resolve();
-          } else {
-            console.log('No recording data to upload');
-            resolve();
-          }
-        } catch (error) {
-          console.error('Error processing recording:', error);
-          if (error instanceof Error) {
-            reject(error);
-          } else {
-            reject(new Error(String(error || 'Unknown error processing recording')));
-          }
-        }
-      };
-      
-      if (mediaRecorderRef.current.state !== 'inactive') {
-        // Ensure we get all remaining data
-        if (mediaRecorderRef.current.state === 'paused') {
-          try {
-            mediaRecorderRef.current.resume();
-          } catch (e) {
-            console.warn('Error resuming paused recorder before stopping', e);
-          }
-        }
-        
-        // Request a final data chunk
-        try {
-          if (typeof mediaRecorderRef.current.requestData === 'function') {
-            mediaRecorderRef.current.requestData();
-          }
-        } catch (e) {
-          console.warn('Error requesting final data from recorder', e);
-        }
-        
-        mediaRecorderRef.current.onstop = handleStop;
-        mediaRecorderRef.current.stop();
-        setIsRecording(false);
-        setIsPaused(false);
-        console.log('Stopping webcam recording');
-      } else {
-        console.log('MediaRecorder already inactive');
-        resolve();
-      }
+      preCheckTimer = setTimeout(
+        () => faceGate.skipCheck(),
+        computePreCheckMs(latestRef.current.videoDuration),
+      );
     });
-  };
-  
-  const uploadRecording = async (recordingBlob) => {
-    if (!videoId) {
-      console.error('Missing videoId for upload');
-      return;
+
+    return () => {
+      isCurrent = false;
+      clearTimeout(preCheckTimer);
+      tracker.destroy();
+      faceGate.open();
+      preview.srcObject = null;
+    };
+  }, [stream, pipVisible, faceGate, addToast]);
+
+  const shouldRecord = Boolean(stream) && isVideoPlaying && !isFaceBlocked && !hasExistingRecording;
+
+  useEffect(() => {
+    if (shouldRecord && stream.active) {
+      session.record(stream);
+    } else {
+      session.pause();
     }
-    
+  }, [shouldRecord, stream, recorderState, session]);
+
+  const uploadPending = async () => {
+    setIsUploading(true);
+    setUploadProgress(0);
+    setUploadError(null);
     try {
-      // Validate blob has content
-      if (!recordingBlob || recordingBlob.size === 0) {
-        console.error('Empty recording blob, cannot upload');
-        if (onError) onError('Recording failed: No data was captured');
-        return;
-      }
-      
-      setIsUploading(true);
-      setUploadProgress(0);
-      setUploadError(null);
-      
-      // Generate a unique filename with timestamp and random ID
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const randomId = Math.random().toString(36).substring(2, 10);
-      const filename = `webcam-${videoId}-${timestamp}-${randomId}.webm`;
-      
-      console.log(`Initiating webcam recording upload for video ID: ${videoId} with filename: ${filename}`);
-      
-      // Request upload URL from backend
-      const response = await VideoService.initiateWebcamUpload(videoId, filename);
-
-      if (!response?.upload_url) {
-        throw new Error('Failed to get webcam upload URL from server');
-      }
-
-      const recordingId = response?.recording_id;
-
-      console.log('Received upload URL, starting upload to Azure...');
-
-      // Create File object with explicit MIME type
-      const fileToUpload = new File([recordingBlob], filename, { 
-        type: recordingBlob.type || 'video/webm',
-        lastModified: new Date().getTime()
+      const points = await uploadSegments(pendingSegmentsRef.current, {
+        videoId,
+        service: VideoService,
+        onProgress: setUploadProgress,
       });
-
-      // Upload the recording with chunked upload for better reliability
-      await VideoService.uploadFileToBlob(
-        response.upload_url,
-        fileToUpload,
-        (progress) => {
-          console.log(`Upload progress: ${progress}%`);
-          setUploadProgress(progress);
-        }
-      );
-
-      console.log('Webcam recording uploaded successfully');
-      recordingCompletedRef.current = true;
-      pendingBlobRef.current = null;
-
-      // Signal the backend that the blob upload finished so the analysis
-      // cron can pick this recording up. Best-effort; do not block the UI.
-      if (recordingId) {
-        try {
-          await VideoService.markWebcamUploadComplete(videoId, recordingId);
-        } catch (completeErr) {
-          console.error('Failed to mark webcam upload complete:', completeErr);
-        }
-      }
-
+      pendingSegmentsRef.current = [];
+      setPointsEarned(points);
+      setHasExistingRecording(true);
       setUploadComplete(true);
     } catch (error) {
       console.error('Error uploading recording:', error);
       setUploadError(error.message || 'Failed to upload recording. Please try again.');
-      if (onError) onError('Upload failed: ' + error.message);
+      onError?.('Upload failed: ' + error.message);
     }
   };
 
-  const retryUpload = async () => {
-    if (!pendingBlobRef.current) return;
+  useImperativeHandle(ref, () => ({
+    stopAndUploadRecording: async () => {
+      const segments = await session.finish();
+      if (latestRef.current.hasExistingRecording || segments.length === 0) {
+        onUploadFlowDone?.();
+        return;
+      }
+      pendingSegmentsRef.current = segments;
+      await uploadPending();
+    },
+  }));
+
+  const closeUploadOverlay = () => {
+    pendingSegmentsRef.current = [];
+    setIsUploading(false);
+    setUploadComplete(false);
     setUploadError(null);
-    await uploadRecording(pendingBlobRef.current);
-  };
-
-  // Global MediaRecorder error handler — registered once at component mount
-  const mediaRecorderErrorRef = useRef(null);
-  useEffect(() => {
-    const handler = (event) => {
-      if (event.error && event.error.message && event.error.message.includes('MediaRecorder')) {
-        console.error('Global MediaRecorder error:', event.error);
-      }
-    };
-    mediaRecorderErrorRef.current = handler;
-    window.addEventListener('error', handler);
-    return () => window.removeEventListener('error', handler);
-  }, []);
-
-  const stopAndCleanupWebcam = () => {
-    // Clear recording timeout
-    if (recordingTimeoutRef.current) {
-      clearTimeout(recordingTimeoutRef.current);
-      recordingTimeoutRef.current = null;
-    }
-    
-    // Stop recording if active and upload pending chunks
-    if (mediaRecorderRef.current) {
-      try {
-        if (mediaRecorderRef.current.state !== 'inactive') {
-          // Fire-and-forget upload of existing chunks on cleanup
-          if (chunksRef.current.length > 0) {
-            const chunks = [...chunksRef.current];
-            mediaRecorderRef.current.onstop = () => {
-              if (!mountedRef.current) return;
-              const blob = new Blob(chunks, { type: 'video/webm' });
-              if (blob.size > 0) {
-                uploadRecording(blob);
-              }
-            };
-          }
-          mediaRecorderRef.current.stop();
-        }
-        mediaRecorderRef.current = null;
-      } catch (e) {
-        console.error('Error stopping MediaRecorder during cleanup:', e);
-      }
-      setIsRecording(false);
-      setIsPaused(false);
-    }
-    
-    // Stop and release webcam stream
-    if (streamRef.current) {
-      try {
-        streamRef.current.getTracks().forEach(track => {
-          try {
-            track.stop();
-          } catch (e) {
-            console.warn('Error stopping track:', e);
-          }
-        });
-        streamRef.current = null;
-      } catch (e) {
-        console.error('Error stopping stream during cleanup:', e);
-      }
-    }
-    
-    // Clear webcam element src
-    if (webcamRef.current) {
-      webcamRef.current.srcObject = null;
-    }
-    
-    // Clear chunks
-    chunksRef.current = [];
-    
-    // Clean up face tracker
-    if (faceTrackerRef.current) {
-      faceTrackerRef.current.destroy();
-      faceTrackerRef.current = null;
-    }
-    setFaceTrackerReady(false);
-    setFacePreCheckDone(false);
-    facePreCheckDoneRef.current = false;
-    faceAwayRef.current = false;
-    missedFramesRef.current = 0;
-    faceWasMetRef.current = true;
-    if (facePreCheckTimerRef.current) {
-      clearTimeout(facePreCheckTimerRef.current);
-      facePreCheckTimerRef.current = null;
-    }
-    if (preCheckToastIdRef.current !== null) {
-      dismissToast(preCheckToastIdRef.current);
-      preCheckToastIdRef.current = null;
-    }
-    if (awayToastIdRef.current !== null) {
-      dismissToast(awayToastIdRef.current);
-      awayToastIdRef.current = null;
-    }
-    if (faceAwayRef.current) {
-      faceAwayRef.current = false;
-      if (onFaceBlockedChange) onFaceBlockedChange(false);
-    }
     clearToasts();
+    onUploadFlowDone?.();
   };
-  
-  // Toggle recording indicator visibility — if camera isn't working, show selector popup instead
+
+  const isSending = isUploading && !uploadComplete;
+
+  useEffect(() => {
+    if (!isSending) return undefined;
+    const warn = (event) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isSending]);
+
   const toggleRecordingIndicator = () => {
-    if (webcamPermission !== 'granted' || videoDevices.length === 0) {
-      setShowDeviceSelector(true);
+    if (!pipVisible) {
+      openDeviceSelector();
       return;
     }
     setShowRecordingIndicator(prev => {
@@ -974,17 +406,10 @@ const WebcamRecorder = forwardRef(({
     return () => document.removeEventListener('fullscreenchange', handleChange);
   }, []);
 
-  // Handle the toggle camera button click
-  const toggleCameraSelector = () => {
-    setShowDeviceSelector(true);
-  };
-
-  const pipVisible = webcamPermission === 'granted' && videoDevices.length > 0;
-
   return (
     <>
       {/* Webcam PiP preview — top-left, below navbar in normal mode */}
-      {webcamPermission === 'granted' && videoDevices.length > 0 && (
+      {pipVisible && (
         <div
           className={`${isFullscreen ? 'absolute' : 'fixed'} z-50`}
           style={{ top: pipPos.y, left: pipPos.x }}
@@ -1005,13 +430,13 @@ const WebcamRecorder = forwardRef(({
                   <span className="truncate">Already recorded</span>
                 </div>
               )}
-              {!hasExistingRecording && isRecording && !isPaused && (
+              {!hasExistingRecording && recorderState === 'recording' && (
                 <div className="absolute top-1 left-1 flex items-center bg-red-600/80 px-1.5 py-0.5 rounded text-xs text-white">
                   <div className="h-2 w-2 bg-red-500 rounded-full mr-1 animate-pulse" />
                   REC
                 </div>
               )}
-              {!hasExistingRecording && isRecording && isPaused && (
+              {!hasExistingRecording && recorderState === 'paused' && (
                 <div className="absolute top-1 left-1 flex items-center bg-yellow-600/80 px-1.5 py-0.5 rounded text-xs text-white">
                   <div className="h-2 w-2 bg-yellow-400 rounded-full mr-1" />
                   PAUSED
@@ -1019,7 +444,7 @@ const WebcamRecorder = forwardRef(({
               )}
               {videoDevices.length > 1 && showRecordingIndicator && (
                 <button 
-                  onClick={toggleCameraSelector}
+                  onClick={openDeviceSelector}
                   className="absolute bottom-1 right-1 bg-gray-900/70 backdrop-blur-sm p-1 rounded-full text-white hover:bg-gray-800/80 transition-colors"
                   title="Change camera"
                   type="button"
@@ -1092,16 +517,11 @@ const WebcamRecorder = forwardRef(({
                 <h3 className="text-xl font-semibold text-white mb-2">Upload Complete</h3>
                 <p className="text-gray-400 mb-6 text-center">
                   Your webcam recording has been uploaded successfully.
+                  {pointsEarned > 0 && ` You earned ${pointsEarned} points!`}
                 </p>
                 <Button
                   color="blue"
-                  onClick={() => {
-                    setIsUploading(false);
-                    setUploadComplete(false);
-                    setUploadError(null);
-                    clearToasts();
-                    onUploadFlowDone && onUploadFlowDone();
-                  }}
+                  onClick={closeUploadOverlay}
                   className="min-w-[180px]"
                 >
                   <ArrowLeft className="mr-2 h-4 w-4" />
@@ -1116,30 +536,23 @@ const WebcamRecorder = forwardRef(({
                 <h3 className="text-xl font-semibold text-white mb-2">Upload Failed</h3>
                 <p className="text-gray-400 mb-2 text-center">{uploadError}</p>
                 <p className="text-gray-500 mb-6 text-sm text-center">
-                  Your recording may not have been saved.
+                  Press Retry to keep your recording and earn your reward.
                 </p>
                 <div className="flex gap-3">
                   <Button
                     color="gray"
-                    onClick={() => {
-                      setIsUploading(false);
-                      setUploadError(null);
-                      clearToasts();
-                      onUploadFlowDone && onUploadFlowDone();
-                    }}
+                    onClick={closeUploadOverlay}
                   >
                     <ArrowLeft className="mr-2 h-4 w-4" />
                     Continue
                   </Button>
-                  {pendingBlobRef.current && (
-                    <Button
-                      color="blue"
-                      onClick={retryUpload}
-                    >
-                      <RefreshCw className="mr-2 h-4 w-4" />
-                      Retry
-                    </Button>
-                  )}
+                  <Button
+                    color="blue"
+                    onClick={uploadPending}
+                  >
+                    <RefreshCw className="mr-2 h-4 w-4" />
+                    Retry
+                  </Button>
                 </div>
               </div>
             ) : (
@@ -1193,13 +606,14 @@ const WebcamRecorder = forwardRef(({
             <Alert color="warning" className="mb-4 w-full">
               <p>Without your webcam, you won&apos;t earn any rewards during playback.</p>
             </Alert>
+            {cameraError && <p className="text-red-400 text-sm text-center">{cameraError}</p>}
           </div>
         </Modal.Body>
         <Modal.Footer className="bg-elevated border-t border-elevated-border">
           <div className="flex justify-center w-full">
             <Button
               color="blue"
-              onClick={requestWebcamPermission}
+              onClick={() => startCamera().catch(handleCameraError)}
               className="min-w-[180px]"
             >
               <Camera className="mr-2 h-4 w-4" />
@@ -1214,7 +628,7 @@ const WebcamRecorder = forwardRef(({
         show={showDeviceSelector}
         onClose={() => setShowDeviceSelector(false)}
         size="md"
-        dismissible={videoDevices.length === 0}
+        dismissible
         theme={{ content: { inner: 'relative flex max-h-[90dvh] flex-col rounded-lg bg-gray-800 shadow' } }}
       >
         {videoDevices.length > 0 && (
@@ -1227,7 +641,7 @@ const WebcamRecorder = forwardRef(({
             {videoDevices.length > 0 ? (
               <>
                 <p className="mb-4">
-                  Multiple cameras detected. Please select which camera you want to use for recording:
+                  Please select which camera you want to use for recording:
                 </p>
                 <div className="mb-4">
                   <Select
@@ -1267,7 +681,7 @@ const WebcamRecorder = forwardRef(({
             <div className="flex justify-center w-full">
               <Button
                 color="blue"
-                onClick={() => handleDeviceSelection(selectedDeviceId)}
+                onClick={() => startCamera(selectedDeviceId).catch(handleCameraError)}
                 disabled={!selectedDeviceId}
                 className="min-w-[200px]"
               >
@@ -1279,11 +693,6 @@ const WebcamRecorder = forwardRef(({
         )}
       </Modal>
       
-      {uploadError && (
-        <Alert color="failure" className="mt-4">
-          {uploadError}
-        </Alert>
-      )}
     </>
   );
 });
@@ -1294,6 +703,7 @@ WebcamRecorder.propTypes = {
   isVideoPlaying: PropTypes.bool.isRequired,
   videoId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
   videoDuration: PropTypes.number,
+  getAdTime: PropTypes.func.isRequired,
   onPermissionChange: PropTypes.func,
   onError: PropTypes.func,
   showControls: PropTypes.bool,

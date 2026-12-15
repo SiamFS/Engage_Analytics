@@ -8,8 +8,11 @@ class FeedbackService {
     return ApiService.get('feedback/questions/');
   }
 
+  static async getSurveyStatus(videoId) {
+    return ApiService.get(`feedback/pending/?video=${videoId}`);
+  }
+
   static async submitFeedback(data) {
-    ApiService.cancelRequest('feedback/submit');
     return ApiService.post('feedback/submit/', data);
   }
 

@@ -34,10 +34,13 @@ from api.models import (
 )
 from api.serializers import (
     FilenameSerializer,
+    RecordingCompleteSerializer,
     OnboardingSerializer,
     VideoSerializer,
     VideoFeedSerializer,
     VideoDetailSerializer,
+    VideoUploadStartSerializer,
+    VideoUploadPartsSerializer,
     VideoShareSerializer,
     UserPointsSerializer,
     VideoSearchQuerySerializer,
@@ -50,15 +53,18 @@ from api.serializers import (
     UploadRequestCreateSerializer,
 )
 from api.services import (
+    StorageService,
     PointsService,
     VideoUploadService,
+    MultipartUploadService,
     WebcamUploadService,
     VideoViewService,
     VideoLikeService,
     VideoShareService,
     EmotionAnalysisService,
+    AnalysisDispatchService,
 )
-from api.utils import safe_int_param
+from api.utils import optional_int_param, safe_int_param
 from api.permissions import IsAdmin, IsCompanyOrAdmin, IsCompanyOrAdminOrOwner
 from api.services.cache_service import CacheService
 from api.services.upload_request_service import UploadRequestService
@@ -131,7 +137,9 @@ class VideoFeedView(generics.ListAPIView):
     def get_queryset(self):
         limit = safe_int_param(self.request, "limit", 50, 1, 100)
         offset = safe_int_param(self.request, "offset", 0, 0)
-        return CacheService.cached_feed(limit, offset, lambda: Video._public_available_qs())
+        return CacheService.cached_feed(
+            limit, offset, lambda: Video._public_available_qs().order_by("-upload_date", "-id")
+        )
 
 
 class VideoDetailView(generics.RetrieveAPIView):
@@ -200,21 +208,9 @@ class VideoDetailView(generics.RetrieveAPIView):
         """Check if the video is available for viewing."""
         # Share token grants access only for public and unlisted videos
         if getattr(self, '_via_share_token', False):
-            return video.visibility != "private"
+            return video.is_viewable_by(None)
 
-        # Admin users can always view videos
-        if self.request.user.is_authenticated and self.request.user.role == "admin":
-            return True
-
-        # Owner can view their own videos regardless of visibility
-        if self.request.user.is_authenticated and video.uploader == self.request.user:
-            return True
-
-        # Checking if video is private
-        if video.visibility == "private":
-            return False
-
-        return True
+        return video.is_viewable_by(self.request.user)
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
@@ -322,7 +318,7 @@ class CreateVideoShareAPI(generics.CreateAPIView):
 
         if share is None:
             return Response(
-                {"error": "This video cannot be shared because it is private."},
+                {"error": "This video cannot be shared because it is private or still uploading."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -433,18 +429,27 @@ class UploadVideoView(generics.CreateAPIView):
                 thumbnail_upload_url,
                 thumbnail_view_url,
             ) = VideoUploadService.prepare_video_upload(filename)
+            if not video_upload_url or not thumbnail_upload_url:
+                return Response(
+                    {"error": "Upload service is temporarily unavailable. Please try again later."},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
 
-            VideoUploadService.save_video_metadata(
+            video = VideoUploadService.save_video_metadata(
                 serializer, self.request.user, video_view_url, thumbnail_view_url
             )
-
-            CacheService.invalidate_video_lists()
+            if not video:
+                return Response(
+                    {"error": "The video could not be saved. Please try again."},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                )
 
             return Response(
                 {
+                    "video_id": video.id,
                     "video_upload_url": video_upload_url,
                     "thumbnail_upload_url": thumbnail_upload_url,
-                    "message": "SAS tokens generated successfully",
+                    "message": "Upload URLs generated successfully",
                 },
                 status=status.HTTP_201_CREATED,
             )
@@ -456,12 +461,63 @@ class UploadVideoView(generics.CreateAPIView):
             )
 
 
+class VideoUploadStepView(APIView):
+    permission_classes = [IsAuthenticated, IsCompanyOrAdmin, IsCompanyOrAdminOrOwner]
+
+    def get_video(self):
+        video = get_object_or_404(Video, id=self.kwargs["video_id"])
+        self.check_object_permissions(self.request, video)
+        return video
+
+    def get_input(self, serializer_class):
+        serializer = serializer_class(data=self.request.data)
+        serializer.is_valid(raise_exception=True)
+        return serializer.validated_data
+
+    @staticmethod
+    def respond(result):
+        status_code, payload = result
+        return Response(payload or None, status=status_code)
+
+
+class VideoUploadStartView(VideoUploadStepView):
+    def post(self, request, video_id):
+        self.get_video()
+        data = self.get_input(VideoUploadStartSerializer)
+        return self.respond(
+            MultipartUploadService.start(video_id, data["size"], data["content_type"])
+        )
+
+
+class VideoUploadPartsView(VideoUploadStepView):
+    def post(self, request, video_id):
+        video = self.get_video()
+        data = self.get_input(VideoUploadPartsSerializer)
+        return self.respond(MultipartUploadService.part_urls(video, data["part_numbers"]))
+
+
+class VideoUploadCompleteView(VideoUploadStepView):
+    def post(self, request, video_id):
+        self.get_video()
+        return self.respond(MultipartUploadService.complete(video_id))
+
+
+class VideoUploadAbortView(VideoUploadStepView):
+    def post(self, request, video_id):
+        self.get_video()
+        return self.respond(MultipartUploadService.abort(video_id))
+
+
 class WebcamUploadView(generics.CreateAPIView):
     permission_classes = [IsAuthenticated]
 
     def create(self, request, *args, **kwargs):
         video_id = kwargs.get("video_id")
         video = get_object_or_404(Video, id=video_id)
+        if not video.is_viewable_by(request.user):
+            return Response(
+                {"error": "This video is not available."}, status=status.HTTP_403_FORBIDDEN
+            )
 
         filename_serializer = FilenameSerializer(data=request.data)
         filename_serializer.is_valid(raise_exception=True)
@@ -470,7 +526,7 @@ class WebcamUploadView(generics.CreateAPIView):
         try:
             upload_url, view_url = WebcamUploadService.prepare_webcam_upload(filename)
             if not upload_url:
-                logger.error("WebcamUploadService.prepare_webcam_upload returned None — Azure may not be configured")
+                logger.error("WebcamUploadService.prepare_webcam_upload returned None — storage may not be configured")
                 return Response(
                     {"error": "Upload service is temporarily unavailable. Please try again later."},
                     status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -641,24 +697,15 @@ def _frame_to_dict(frame):
 
 class WebcamUploadCompleteView(generics.GenericAPIView):
     permission_classes = [IsAuthenticated]
+    serializer_class = RecordingCompleteSerializer
 
     def patch(self, request, video_id, recording_id):
-        try:
-            Video.objects.get(id=video_id)
-        except Video.DoesNotExist:
-            return Response(
-                {"error": "Video not found"}, status=status.HTTP_404_NOT_FOUND
-            )
-
-        recording = WebcamUploadService.mark_upload_complete(recording_id, request.user)
-        if not recording:
-            return Response(
-                {"error": "Recording not found"}, status=status.HTTP_404_NOT_FOUND
-            )
-
-        return Response(
-            {"status": "completed", "upload_status": recording.upload_status}
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        code, body = WebcamUploadService.mark_upload_complete(
+            recording_id, request.user, video_id, serializer.validated_data["time_map"]
         )
+        return Response(body, status=code)
 
 
 class RunEmotionAnalysisView(generics.GenericAPIView):
@@ -666,6 +713,23 @@ class RunEmotionAnalysisView(generics.GenericAPIView):
 
     def post(self, request):
         video_id = request.data.get("video_id") or None
+        if video_id is not None:
+            video_id = get_object_or_404(Video, id=video_id).id
+
+        if AnalysisDispatchService.active_run():
+            return Response({"status": "already_running"}, status=status.HTTP_202_ACCEPTED)
+
+        if AnalysisDispatchService.is_configured():
+            run_log = AnalysisDispatchService.dispatch(video_id=video_id)
+            if run_log.status == "failed":
+                return Response({"error": run_log.error}, status=status.HTTP_502_BAD_GATEWAY)
+            return Response({"status": "started"}, status=status.HTTP_202_ACCEPTED)
+
+        if settings.ENVIRONMENT == "PROD":
+            return Response(
+                {"error": "Manual analysis is not configured on this server."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
         def _run():
             try:
@@ -741,13 +805,15 @@ class VideoEmotionRecordingsView(generics.GenericAPIView):
         video = get_object_or_404(Video, id=video_id)
         self.check_object_permissions(request, video)
 
-        reveal_viewer = request.user.role == "admin"
+        is_admin = request.user.role == "admin"
+        limit = safe_int_param(request, "limit", 20, 1, 100)
+        offset = safe_int_param(request, "offset", 0, 0)
 
         recordings = WebcamRecording.objects.filter(
             video=video
         ).prefetch_related(
             Prefetch("emotion_frames", queryset=EmotionFrame.objects.order_by("t_seconds"))
-        ).order_by("-recording_date")
+        ).order_by("-recording_date", "-id")[offset:offset + limit]
 
         data = []
         for recording in recordings:
@@ -756,13 +822,13 @@ class VideoEmotionRecordingsView(generics.GenericAPIView):
             entry = {
                 "recording_id": recording.id,
                 "filename": recording.filename,
-                "recording_url": recording.recording_url,
-                "thumbnail_url": recording.thumbnail_url,
                 "analysis_status": recording.analysis_status,
                 "upload_status": recording.upload_status,
                 "analysis_error": recording.analysis_error,
             }
-            if reveal_viewer:
+            if is_admin:
+                entry["recording_url"] = StorageService.recording_view_url(recording.recording_url)
+                entry["thumbnail_url"] = StorageService.recording_view_url(recording.thumbnail_url)
                 entry["viewer_id"] = recording.recorder_id
 
             if frames:
@@ -798,9 +864,12 @@ class MyEmotionView(generics.GenericAPIView):
 
         frames = EmotionFrame.objects.filter(
             video=video, viewer=request.user
-        ).select_related("recording").order_by("recording_id", "t_seconds")
+        ).order_by("t_seconds", "-recording_id")
 
-        timeline = [_frame_to_dict(f) for f in frames]
+        seconds = {}
+        for frame in frames:
+            seconds.setdefault(int(round(frame.t_seconds)), _frame_to_dict(frame))
+        timeline = list(seconds.values())
         distribution = {e: 0.0 for e in EMOTION_CLASSES}
         for frame in frames:
             for e in EMOTION_CLASSES:
@@ -846,9 +915,11 @@ class UserWebcamRecordingsView(generics.ListAPIView):
     serializer_class = WebcamRecordingSerializer
 
     def get_queryset(self):
-        return WebcamRecording.objects.filter(
+        recordings = WebcamRecording.objects.filter(
             recorder=self.request.user
         ).select_related("video", "recorder", "video__uploader").order_by("-recording_date")
+        video_id = optional_int_param(self.request, "video")
+        return recordings.filter(video_id=video_id) if video_id else recordings
 
 
 class UserProfileView(APIView):
@@ -955,8 +1026,7 @@ class HealthCheckView(APIView):
         except Exception:
             checks["firebase"] = False
 
-        checks["azure"] = bool(settings.AZURE_STORAGE_ACCOUNT_NAME and settings.AZURE_STORAGE_ACCOUNT_KEY)
-        checks["huggingface"] = bool(settings.HF_API_TOKEN)
+        checks["storage"] = StorageService.is_configured()
 
         all_ok = all(checks.values())
         status_code = status.HTTP_200_OK if all_ok else status.HTTP_503_SERVICE_UNAVAILABLE

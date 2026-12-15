@@ -2,6 +2,10 @@ from django.urls import path
 from api.views import (
     OnboardingAPIView,
     UploadVideoView,
+    VideoUploadStartView,
+    VideoUploadPartsView,
+    VideoUploadCompleteView,
+    VideoUploadAbortView,
     VideoFeedView,
     VideoDetailView,
     RecordVideoViewAPI,
@@ -88,6 +92,11 @@ urlpatterns = [
         "video/<str:video_identifier>/", VideoDetailView.as_view(), name="video-detail"
     ),
     path("search/videos/", VideoSearchView.as_view(), name="search-videos"),
+    # Video upload steps
+    path("videos/<int:video_id>/upload/start/", VideoUploadStartView.as_view(), name="video-upload-start"),
+    path("videos/<int:video_id>/upload/parts/", VideoUploadPartsView.as_view(), name="video-upload-parts"),
+    path("videos/<int:video_id>/upload/complete/", VideoUploadCompleteView.as_view(), name="video-upload-complete"),
+    path("videos/<int:video_id>/upload/abort/", VideoUploadAbortView.as_view(), name="video-upload-abort"),
     # Video interaction endpoints
     path(
         "videos/<int:video_id>/view/",

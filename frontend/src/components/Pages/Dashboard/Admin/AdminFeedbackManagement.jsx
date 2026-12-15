@@ -93,7 +93,7 @@ const AdminFeedbackManagement = () => {
               <tbody className="divide-y divide-surface-500/50">
                 {feedback.map(fb => (
                   <tr key={fb.id} className="hover:bg-surface-600/30">
-                    <td className="py-3 pr-4 text-white text-xs">{fb.user?.email || '—'}</td>
+                    <td className="py-3 pr-4 text-white text-xs">{fb.user?.email || 'Anonymous'}</td>
                     <td className="py-3 pr-4">
                       {fb.rating ? (
                         <div className="flex gap-0.5">
@@ -153,7 +153,7 @@ const AdminFeedbackManagement = () => {
         theme={{ content: { inner: 'relative max-h-[90dvh] flex flex-col rounded-lg bg-elevated shadow' } }}>
         <Modal.Header><span className="text-white">Feedback Detail</span></Modal.Header>
         <Modal.Body className="text-gray-300 text-sm space-y-3">
-          <p><span className="text-gray-400">User:</span> {selected?.user?.email}</p>
+          <p><span className="text-gray-400">User:</span> {selected?.user?.email || 'Anonymous'}</p>
           <p><span className="text-gray-400">Video:</span> {selected?.video_title || 'N/A'}</p>
                           <p><span className="text-gray-400">Rating:</span> {selected?.rating || 'N/A'}</p>
                           <p><span className="text-gray-400">Date:</span> {selected?.submitted_at ? new Date(selected.submitted_at).toLocaleString() : 'N/A'}</p>
