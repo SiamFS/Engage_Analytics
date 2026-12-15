@@ -3,6 +3,7 @@ import PropTypes from 'prop-types';
 import { Button, Spinner } from 'flowbite-react';
 import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, CameraOff } from 'lucide-react';
 import WebcamRecorder from './WebcamRecorder';
+import SeekBar from './SeekBar';
 import { PlaybackGate } from '../../../utils/playbackGate';
 
 const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded, onPlay, videoId, onUploadFlowDone }) => {
@@ -201,6 +202,17 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
     }
   };
 
+  const seekTo = (seconds) => {
+    if (!videoRef.current) return;
+    videoRef.current.currentTime = seconds;
+    setCurrentTime(seconds);
+  };
+
+  const keepControlsVisible = () => {
+    setShowControls(true);
+    resetControlsTimer();
+  };
+
   const toggleMute = () => {
     if (!videoRef.current) return;
     videoRef.current.muted = !videoRef.current.muted;
@@ -267,8 +279,6 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
       console.error('Error processing recording on video completion:', error);
     }
   };
-
-  const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
 
   return (
     <div 
@@ -351,31 +361,23 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
 
       {/* Bottom controls panel */}
       <div
-        className={`absolute bottom-0 left-0 right-0 transition-all duration-300 ${
+        className={`absolute bottom-0 left-0 right-0 z-[5] transition-all duration-300 ${
           showControls || !isPlaying ? 'translate-y-0' : 'translate-y-full'
         }`}
       >
         {/* Progress bar */}
-        <div className="px-4 pt-2">
-          <div className="relative h-1.5 bg-surface-500/50 rounded-full overflow-hidden group/progress cursor-pointer"
-            onClick={(e) => {
-              if (!videoRef.current) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const percent = (e.clientX - rect.left) / rect.width;
-              videoRef.current.currentTime = percent * duration;
-            }}
-          >
-            <div 
-              className="h-full bg-brand-500 rounded-full relative transition-all duration-100"
-              style={{ width: `${progressPercent}%` }}
-            >
-              <div className="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-white rounded-full shadow-md opacity-0 group-hover/progress:opacity-100 transition-opacity" />
-            </div>
-          </div>
+        <div className="px-4">
+          <SeekBar
+            currentTime={currentTime}
+            duration={duration}
+            onSeek={seekTo}
+            onDrag={keepControlsVisible}
+            formatTime={formatTime}
+          />
         </div>
 
         {/* Controls row */}
-        <div className="flex items-center justify-between px-4 pb-3 pt-2">
+        <div className="flex items-center justify-between px-4 pb-3">
           <div className="flex items-center gap-3">
             <button 
               onClick={(e) => { e.stopPropagation(); togglePlay(); }}
