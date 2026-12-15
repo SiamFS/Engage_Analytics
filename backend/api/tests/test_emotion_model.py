@@ -57,6 +57,11 @@ def recording(admin_client):
 
 
 class TestRun:
+    @pytest.fixture(autouse=True)
+    def no_model_check(self):
+        with patch("api.management.commands.run_emotion_analysis.notify_if_model_changed"):
+            yield
+
     def test_model_failure_leaves_recordings_pending(self, recording):
         with patch.object(EmotionAnalysisService, "_load_model", side_effect=RuntimeError("no model")):
             with pytest.raises(CommandError):

@@ -2,7 +2,7 @@ import json
 from functools import lru_cache
 from typing import Dict, List
 
-from django.conf import settings
+from api.services.emotion_model_files import model_file
 
 
 @lru_cache(maxsize=1)
@@ -13,17 +13,11 @@ def load_emotion_model():
         raise RuntimeError(
             "onnxruntime is not installed; run: pip install -r requirements-analysis.txt"
         ) from exc
-    from huggingface_hub import hf_hub_download
 
-    def fetch(name: str) -> str:
-        return hf_hub_download(
-            settings.HF_EMOTION_MODEL, name, revision=settings.HF_EMOTION_MODEL_REVISION, token=False
-        )
-
-    with open(fetch("onnx/config.json"), encoding="utf-8") as handle:
+    with open(model_file("config.json"), encoding="utf-8") as handle:
         id2label = json.load(handle)["id2label"]
     session = onnxruntime.InferenceSession(
-        fetch("onnx/model.onnx"), providers=["CPUExecutionProvider"]
+        model_file("model.onnx"), providers=["CPUExecutionProvider"]
     )
     return session, [id2label[str(i)] for i in range(len(id2label))]
 

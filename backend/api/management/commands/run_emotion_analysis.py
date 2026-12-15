@@ -1,6 +1,7 @@
 from django.core.management.base import BaseCommand, CommandError
 
 from api.services import EmotionAnalysisService
+from api.services.emotion_model_files import notify_if_model_changed
 from api.services.notification_service import NotificationService
 
 
@@ -34,6 +35,8 @@ class Command(BaseCommand):
         self.stdout.write("Cleaning up old notifications...")
         deleted = NotificationService.cleanup_old_notifications(days=90)
         self.stdout.write(f"Deleted {deleted} old notifications.")
+
+        notify_if_model_changed()
 
         if run_log.status == "failed":
             raise CommandError("Emotion analysis run failed; see the run log for details.")
