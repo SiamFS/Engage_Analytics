@@ -112,7 +112,8 @@ class TestVideoUploadService:
         mock_serializer.save.assert_called_once_with(
             uploader=test_user,
             video_url=video_view_url,
-            thumbnail_url=thumbnail_view_url
+            thumbnail_url=thumbnail_view_url,
+            upload_status="pending",
         )
 
     def test_save_video_metadata_handles_exception(self, test_user):
@@ -170,5 +171,6 @@ class TestVideoUploadService:
         mock_serializer.save.assert_called_once_with(
             uploader=test_user,
             video_url=video_view_url,
-            thumbnail_url=thumbnail_view_url
+            thumbnail_url=thumbnail_view_url,
+            upload_status="pending",
         )

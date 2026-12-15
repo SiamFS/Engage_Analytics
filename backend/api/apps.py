@@ -19,7 +19,9 @@ class ApiConfig(AppConfig):
 
         @receiver(pre_delete, sender="api.Video", weak=False)
         def cleanup_video_blobs(sender, instance, **kwargs):
+            from api.services.multipart_upload_service import MultipartUploadService
             from api.services.storage_service import StorageService
+            MultipartUploadService.abort_for_delete(instance)
             if instance.video_url:
                 StorageService.delete_blob_from_url(instance.video_url)
             if instance.thumbnail_url:

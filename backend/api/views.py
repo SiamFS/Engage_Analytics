@@ -38,6 +38,8 @@ from api.serializers import (
     VideoSerializer,
     VideoFeedSerializer,
     VideoDetailSerializer,
+    VideoUploadStartSerializer,
+    VideoUploadPartsSerializer,
     VideoShareSerializer,
     UserPointsSerializer,
     VideoSearchQuerySerializer,
@@ -53,6 +55,7 @@ from api.services import (
     StorageService,
     PointsService,
     VideoUploadService,
+    MultipartUploadService,
     WebcamUploadService,
     VideoViewService,
     VideoLikeService,
@@ -202,21 +205,9 @@ class VideoDetailView(generics.RetrieveAPIView):
         """Check if the video is available for viewing."""
         # Share token grants access only for public and unlisted videos
         if getattr(self, '_via_share_token', False):
-            return video.visibility != "private"
+            return video.is_viewable_by(None)
 
-        # Admin users can always view videos
-        if self.request.user.is_authenticated and self.request.user.role == "admin":
-            return True
-
-        # Owner can view their own videos regardless of visibility
-        if self.request.user.is_authenticated and video.uploader == self.request.user:
-            return True
-
-        # Checking if video is private
-        if video.visibility == "private":
-            return False
-
-        return True
+        return video.is_viewable_by(self.request.user)
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
@@ -324,7 +315,7 @@ class CreateVideoShareAPI(generics.CreateAPIView):
 
         if share is None:
             return Response(
-                {"error": "This video cannot be shared because it is private."},
+                {"error": "This video cannot be shared because it is private or still uploading."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -441,14 +432,18 @@ class UploadVideoView(generics.CreateAPIView):
                     status=status.HTTP_503_SERVICE_UNAVAILABLE,
                 )
 
-            VideoUploadService.save_video_metadata(
+            video = VideoUploadService.save_video_metadata(
                 serializer, self.request.user, video_view_url, thumbnail_view_url
             )
-
-            CacheService.invalidate_video_lists()
+            if not video:
+                return Response(
+                    {"error": "The video could not be saved. Please try again."},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                )
 
             return Response(
                 {
+                    "video_id": video.id,
                     "video_upload_url": video_upload_url,
                     "thumbnail_upload_url": thumbnail_upload_url,
                     "message": "Upload URLs generated successfully",
@@ -461,6 +456,53 @@ class UploadVideoView(generics.CreateAPIView):
                 {"error": "An internal error occurred. Please try again later."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+
+class VideoUploadStepView(APIView):
+    permission_classes = [IsAuthenticated, IsCompanyOrAdmin, IsCompanyOrAdminOrOwner]
+
+    def get_video(self):
+        video = get_object_or_404(Video, id=self.kwargs["video_id"])
+        self.check_object_permissions(self.request, video)
+        return video
+
+    def get_input(self, serializer_class):
+        serializer = serializer_class(data=self.request.data)
+        serializer.is_valid(raise_exception=True)
+        return serializer.validated_data
+
+    @staticmethod
+    def respond(result):
+        status_code, payload = result
+        return Response(payload or None, status=status_code)
+
+
+class VideoUploadStartView(VideoUploadStepView):
+    def post(self, request, video_id):
+        self.get_video()
+        data = self.get_input(VideoUploadStartSerializer)
+        return self.respond(
+            MultipartUploadService.start(video_id, data["size"], data["content_type"])
+        )
+
+
+class VideoUploadPartsView(VideoUploadStepView):
+    def post(self, request, video_id):
+        video = self.get_video()
+        data = self.get_input(VideoUploadPartsSerializer)
+        return self.respond(MultipartUploadService.part_urls(video, data["part_numbers"]))
+
+
+class VideoUploadCompleteView(VideoUploadStepView):
+    def post(self, request, video_id):
+        self.get_video()
+        return self.respond(MultipartUploadService.complete(video_id))
+
+
+class VideoUploadAbortView(VideoUploadStepView):
+    def post(self, request, video_id):
+        self.get_video()
+        return self.respond(MultipartUploadService.abort(video_id))
 
 
 class WebcamUploadView(generics.CreateAPIView):

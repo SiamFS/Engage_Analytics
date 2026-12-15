@@ -42,10 +42,11 @@ class VideoUploadService:
     ):
         """Saves the video metadata after generating URLs."""
         try:
-            serializer.save(
+            return serializer.save(
                 uploader=uploader,
                 video_url=video_view_url,
                 thumbnail_url=thumbnail_view_url,
+                upload_status="pending",
             )
         except Exception as e:
             logger.error(f"Failed to save video metadata: {str(e)}", exc_info=True)

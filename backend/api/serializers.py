@@ -21,6 +21,11 @@ from api.models import (
     UploadRequest,
     UploadRequestStatusLog,
 )
+from api.services.multipart_upload_service import (
+    ALLOWED_VIDEO_TYPES,
+    MAX_PARTS_PER_REQUEST,
+    MAX_VIDEO_SIZE,
+)
 from api.services.storage_service import StorageService
 
 class FilenameSerializer(serializers.Serializer):
@@ -114,9 +119,11 @@ class VideoSerializer(VideoLinksMixin, serializers.ModelSerializer):
             "duration",
             "view_limit",
             "auto_private_after",
+            "upload_status",
         ]
         read_only_fields = [
             "id",
+            "upload_status",
             "upload_date",
             "uploader",
             "video_url",
@@ -150,6 +157,19 @@ class VideoFeedSerializer(serializers.ModelSerializer):
         return StorageService.video_view_url(obj.thumbnail_url)
 
 
+class VideoUploadStartSerializer(serializers.Serializer):
+    size = serializers.IntegerField(min_value=1, max_value=MAX_VIDEO_SIZE)
+    content_type = serializers.ChoiceField(choices=ALLOWED_VIDEO_TYPES)
+
+
+class VideoUploadPartsSerializer(serializers.Serializer):
+    part_numbers = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        min_length=1,
+        max_length=MAX_PARTS_PER_REQUEST,
+    )
+
+
 class VideoDetailSerializer(VideoLinksMixin, serializers.ModelSerializer):
     uploader = UserBasicSerializer(read_only=True)
     is_liked = serializers.SerializerMethodField()
@@ -177,6 +197,12 @@ class VideoDetailSerializer(VideoLinksMixin, serializers.ModelSerializer):
             "frontend_url",
         ]
         read_only_fields = fields
+
+    def get_video_url(self, obj):
+        request = self.context.get("request")
+        if not obj.is_viewable_by(getattr(request, "user", None)):
+            return None
+        return super().get_video_url(obj)
 
     def get_is_liked(self, obj):
         liked_ids = self.context.get("liked_video_ids")
