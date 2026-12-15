@@ -1,4 +1,5 @@
 import ApiService from './ApiService';
+import { sendPart } from './multipartUpload';
 
 /**
  * Service for managing video-related operations
@@ -252,7 +253,7 @@ class VideoService {
 
       console.log('Backend response received:', response);
 
-      if (!response?.video_upload_url || !response?.thumbnail_upload_url) {
+      if (!response?.video_id || !response?.video_upload_url || !response?.thumbnail_upload_url) {
         console.error('Backend response missing required upload URLs:', response);
         throw new Error('Failed to get upload URLs from the server. Response was invalid.');
       }
@@ -268,6 +269,21 @@ class VideoService {
     }
   }
   
+  static videoUploadApi(videoId) {
+    const step = (name, data = {}) => ApiService.post(`videos/${videoId}/upload/${name}/`, data);
+    return {
+      start: (details) => step('start', details),
+      links: (numbers) => step('parts', { part_numbers: numbers }),
+      complete: async () => {
+        const result = await step('complete');
+        VideoService.clearCache();
+        return result;
+      },
+      abort: () => step('abort'),
+      send: sendPart,
+    };
+  }
+
   /**
    * Record a view for a video
    * @param {string|number} videoId - ID of the video
