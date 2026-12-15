@@ -22,6 +22,26 @@
    b2 bucket update --cors-rules '[{"corsRuleName":"engage-app","allowedOrigins":["https://h3cker.onrender.com","http://localhost:3000"],"allowedOperations":["s3_put","s3_get","s3_head"],"allowedHeaders":["content-type","range"],"exposeHeaders":["ETag"],"maxAgeSeconds":3600}]' <bucket> allPrivate
    ```
 
+7. Remove the parts of abandoned uploads after one day. They are not listed as files but still use storage:
+
+   ```
+   b2 bucket update --lifecycle-rule '{"fileNamePrefix":"","daysFromHidingToDeleting":1,"daysFromUploadingToHiding":null,"daysFromStartingToCancelingUnfinishedLargeFiles":1}' <bucket> allPrivate
+   ```
+
+## How videos are uploaded and watched
+
+1. `POST /api/upload-video/` saves the video as `pending`, so only its uploader and admins can see it, and returns the upload links.
+2. A video of 20 MB or less goes to B2 in one `PUT`. A larger one, up to 100 MB, is cut into 10 MB parts:
+   - `POST /api/videos/<id>/upload/start/` opens the upload.
+   - `.../upload/parts/` returns a link for each requested part number.
+   - The browser sends three parts at a time straight to B2 and retries only the parts that fail.
+3. `POST /api/videos/<id>/upload/complete/` checks the file. For parts, the backend asks B2 what has arrived, answers `409` with the missing numbers, or joins them. The video then becomes `completed` and visible.
+4. `.../upload/abort/` removes the parts of an unfinished upload.
+
+Upload links last 1 hour. The database stores the plain object address and each response signs a new view link: 3 hours for videos and thumbnails, 15 minutes for webcam recordings.
+
+Deploy the backend and frontend together. An old page never calls `complete`, so its uploads stay hidden. The admin video list marks them "Upload not finished".
+
 ## Removing old Azure rows
 
 `python manage.py purge_legacy_media` shows how many videos and recordings still point at Azure. Add `--confirm` to delete them. Deleting a video also deletes its likes, views and history.

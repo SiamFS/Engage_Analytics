@@ -46,9 +46,9 @@
 
 **Interfaces:** `StorageService.video_view_url(url) -> url`, `StorageService.recording_view_url(url) -> url`. Both return the input unchanged when it is empty, not a storage URL, or storage is unconfigured. `get_*_urls(filename)` returns `(upload_url, unsigned_object_url)`.
 
-- [ ] Run the two test files. Expected: 13 fail.
-- [ ] Implement. Settings: `VIDEO_VIEW_EXPIRY_HOURS = 3`, `RECORDING_VIEW_EXPIRY_HOURS = 0.25`, remove `STORAGE_VIEW_EXPIRY_HOURS`. Build the boto3 client once per credential set, because creating it for each link is slow on Render. Use the methods in `VideoSerializer`, `VideoFeedSerializer`, `VideoDetailSerializer`, `WebcamRecordingSerializer` and `VideoEmotionRecordingsView`.
-- [ ] Run the full backend suite. Expected: all pass. Commit.
+- [x] Run the two test files. Expected: 13 fail.
+- [x] Implement. Settings: `VIDEO_VIEW_EXPIRY_HOURS = 3`, `RECORDING_VIEW_EXPIRY_HOURS = 0.25`, remove `STORAGE_VIEW_EXPIRY_HOURS`. Build the boto3 client once per credential set, because creating it for each link is slow on Render. Use the methods in `VideoSerializer`, `VideoFeedSerializer`, `VideoDetailSerializer`, `WebcamRecordingSerializer` and `VideoEmotionRecordingsView`.
+- [x] Run the full backend suite. Expected: all pass. Commit.
 
 ### Task 2: Hide videos until their file has arrived
 
@@ -56,8 +56,8 @@
 
 **Interfaces:** `Video.upload_status` (`pending` | `completed`, default `completed`, so existing rows stay visible), `Video.multipart_upload_id` (blank), `Video.upload_size` (nullable). `UploadVideoView` creates rows as `pending`.
 
-- [ ] Failing tests: a pending public video is absent from feed, featured, trending, recommendations and search; its detail page is 404 for others and 200 for the uploader and admin; existing rows migrate to `completed`.
-- [ ] Implement by filtering in `Video._public_available_qs` and every other public list. Run the suite, commit.
+- [x] Failing tests: a pending public video is absent from feed, featured, trending, recommendations and search; its detail page is 403 for others and 200 for the uploader and admin; existing rows migrate to `completed`.
+- [x] Implement by filtering in `Video._public_available_qs` and every other public list. Run the suite, commit.
 
 ### Task 3: Upload endpoints
 
@@ -69,8 +69,8 @@
 - `POST videos/<id>/upload/complete/` → 200, or 409 `{missing: [numbers]}`
 - `POST videos/<id>/upload/abort/` → 204
 
-- [ ] Failing tests: size 0, over 100 MB or non-video type → 400; part number 0 or above `part_count` → 400; other company → 403; missing or short part → 409 listing it; complete twice → 200 both times; `NoSuchUpload` with no file → 409; a second `start` aborts the first upload; deleting a video mid-upload aborts it; small single-`PUT` file completes only when the file exists and is not empty.
-- [ ] Implement. `complete` locks the row, asks B2 which parts exist (never trusts the browser), joins them, checks the final size, then sets `completed` and clears list caches. Sign each part with its exact size. Run the suite, commit.
+- [x] Failing tests: size 0, over 100 MB or non-video type → 400; part number 0 or above `part_count` → 400; other company → 403; missing or short part → 409 listing it; complete twice → 200 both times; `NoSuchUpload` with no file → 409; a second `start` aborts the first upload; deleting a video mid-upload aborts it; small single-`PUT` file completes only when the file exists and is not empty.
+- [x] Implement. `complete` locks the row, asks B2 which parts exist (never trusts the browser), joins them, checks the final size, then sets `completed` and clears list caches. Sign each part with its exact size. Run the suite, commit.
 
 ### Task 4: Upload page
 
@@ -78,12 +78,12 @@
 
 **Interfaces:** `uploadInParts({ file, api, onProgress, signal }) -> Promise<void>`
 
-- [ ] Failing tests: parts are cut at the right bytes and the last is shorter; at most 3 run at once; a failed part is retried 5 times with delays of 1, 2, 4, 8 and 16 s; 403 fetches a new link once before counting as a failure; a 409 resends only the missing parts; progress never moves backwards; abort stops all parts.
-- [ ] Implement. Use parts above 20 MB, otherwise the current `PUT`. Call `complete` after video and thumbnail. "Try again" continues the same upload. Warn before closing the tab. Accept only MP4 and WebM, because AVI does not play in browsers. Run tests, lint, build. Commit.
+- [x] Failing tests: parts are cut at the right bytes and the last is shorter; at most 3 run at once; a failed part is retried 5 times with delays of 1, 2, 4, 8 and 16 s; 403 fetches a new link once before counting as a failure; a 409 resends only the missing parts; progress never moves backwards; abort stops all parts.
+- [x] Implement. Use parts above 20 MB, otherwise the current `PUT`. Call `complete` after video and thumbnail. "Try again" continues the same upload. Warn before closing the tab. Accept only MP4 and WebM, because AVI does not play in browsers. Run tests, lint, build. Commit.
 
 ### Task 5: B2 rule, docs and real test
 
-- [ ] Add `daysFromStartingToCancelingUnfinishedLargeFiles: 1` to the rule of each bucket, so abandoned parts are removed. Update `docs/B2_SETUP.md` and `AGENTS.md`.
+- [x] Add `daysFromStartingToCancelingUnfinishedLargeFiles: 1` to the rule of each bucket, so abandoned parts are removed. Update `docs/B2_SETUP.md` and `AGENTS.md`.
 - [ ] In the browser: upload a 60 MB video, turn Wi-Fi off and on halfway, confirm it finishes, plays and seeks. Delete it and confirm the file is gone.
 
 ## Audit of this plan

@@ -36,6 +36,14 @@ Frontend:
   client uploads directly to blob; `WebcamRecording` tracks each recording.
   **Recording completion is signaled by `PATCH .../webcam-upload/<id>/complete/`
   (sets `upload_status=completed`) — nothing auto-sets this.**
+- Video uploads: `Video.upload_status` is `pending` until
+  `POST /api/videos/<id>/upload/complete/` confirms the file in storage; public lists only
+  show `completed`. Files above 20 MB use numbered parts
+  (`services/multipart_upload_service.py`, `frontend/src/utils/multipartUpload.js`).
+  Limit 100 MB, MP4/WebM. Size constants exist on both sides: change them together.
+- View links: the DB stores unsigned object URLs. Serializers sign them per response with
+  `StorageService.video_view_url` (3 h) or `recording_view_url` (15 min). Never return a
+  stored URL directly, and check `Video.is_viewable_by(user)` before returning `video_url`.
 - Emotion analytics: `management/commands/run_emotion_analysis.py` (also callable
   from `POST /api/admin/run-emotion-analysis/`) downloads recordings, samples
   frames, crops faces (mediapipe/opencv), runs the ONNX model, stores
@@ -193,6 +201,10 @@ Frontend:
 - `StorageService` ignores URLs whose host is not `B2_ENDPOINT_URL`; old Azure rows are
   removed with `python manage.py purge_legacy_media` (dry run unless `--confirm`).
 - Render free = 0.1 CPU / 512 MB; never run the emotion model there.
+- `ApiService` aborts an in-flight request when the same endpoint is called again, so never
+  call one endpoint in parallel.
+- Vitest fails with "failed to find the runner" when the drive letter is lowercase (`f:`).
+  Run it from `F:`.
 - `VideoService._cache` is static and shared across components. On mutation
   (delete, edit, toggle like), manually clear affected cache entries. The
   `inProgress` dedup caches rejected Promises — callers get the cached rejection
