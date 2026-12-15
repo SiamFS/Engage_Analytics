@@ -16,11 +16,12 @@ facial-emotion model and produces per-video + per-viewer analytics.
   `Routes/`, `firebase/`).
 - Emotion model: open-source `trpakov/vit-face-expression` (ONNX), run locally by
   `api/services/emotion_model.py`. `onnxruntime` is only in
-  `requirements-analysis.txt`: the model is too big for Render's 512 MB.
+  `requirements-analysis.txt`, with mediapipe, OpenCV, numpy and Pillow: too big for Render's
+  512 MB. Import them inside functions, never at the top of a module the web server loads.
 
 ## Common commands
 Backend (venv):
-  pip install -r requirements.txt
+  pip install -r requirements-analysis.txt   # Render uses requirements.txt only
   python manage.py migrate
   python manage.py runserver
   pytest            # pytest-django; ENVIRONMENT=TEST uses sqlite
@@ -35,7 +36,12 @@ Frontend:
 - Uploads: backend mints B2 presigned URLs (`services/storage_service.py`);
   client uploads directly to blob; `WebcamRecording` tracks each recording.
   **Recording completion is signaled by `PATCH .../webcam-upload/<id>/complete/`
-  (sets `upload_status=completed`) — nothing auto-sets this.**
+  (sets `upload_status=completed`) — nothing auto-sets this.** The server first checks that the
+  file is in storage (409 when missing). The body carries `time_map`: pairs of
+  [recording second, ad second], so frames land on the right ad second after a pause or seek.
+- Points: a recording pays 5 once per viewer and ad, a survey pays 3 once. Never for the
+  uploader's own ad, never for a hidden ad. Show `points_awarded` from the response.
+- Face videos, thumbnails and viewer ids go to admins only; companies get charts.
 - Video uploads: `Video.upload_status` is `pending` until
   `POST /api/videos/<id>/upload/complete/` confirms the file in storage; public lists only
   show `completed`. Files above 20 MB use numbered parts
@@ -46,7 +52,7 @@ Frontend:
   stored URL directly, and check `Video.is_viewable_by(user)` before returning `video_url`.
 - Emotion analytics: `management/commands/run_emotion_analysis.py` (also callable
   from `POST /api/admin/run-emotion-analysis/`) downloads recordings, samples
-  frames, crops faces (mediapipe/opencv), runs the ONNX model, stores
+  frames, crops faces (mediapipe), runs the ONNX model, stores
   `EmotionFrame`, aggregates `VideoEmotionSummary`. Scheduled daily ~12pm BD by
   `.github/workflows/emotion-analysis.yml`; admin "Run now" dispatches that workflow
   (needs `GITHUB_ANALYSIS_TOKEN` on Render). See `docs/EMOTION_ANALYSIS.md`.
@@ -91,6 +97,10 @@ Frontend:
 - Located in `frontend/src/components/Shared/VideoPlayer/WebcamRecorder.jsx`.
 - Recording indicator can be toggled on/off via Eye/EyeOff button. Preference
   persisted in `localStorage` under key `wc_recording_indicator_visible`.
+- The component only connects tested modules in `frontend/src/utils/`: `recordingSession` (parts;
+  a camera switch or unplug starts a new part), `adTimeline` (`time_map`), `recordingUpload`
+  (sends parts, retries), `faceGate` (when to block) and `playbackGate` (pauses and resumes the ad).
+- `VISION_VERSION` in `FaceTracker.js` must match the exact `@mediapipe/tasks-vision` version.
 - Indicator auto-hides when video controls hide (`showControls` prop, controlled
   by VideoPlayer's 3s idle timer). Reappears on mouse move or when recording is
   active.
@@ -101,9 +111,15 @@ Frontend:
   duplicate "Recording paused" indicator.
 
 ## Emotion analysis (backend)
-- `GET /api/video/<id>/emotion/recordings/` returns per-recording entry with
-  `recording_id`, `filename`, `recording_url`, `thumbnail_url`, `distribution`,
-  `timeline`, `duration`, and `viewer_id` (admin only).
+- `GET /api/video/<id>/emotion/recordings/?limit=&offset=` returns per-recording entry with
+  `recording_id`, `filename`, `distribution`, `timeline`, `duration`, and for admins only
+  `recording_url`, `thumbnail_url` and `viewer_id`.
+- Chrome recordings have no length and may report 1000 fps: read frames by `CAP_PROP_POS_MSEC`.
+- Faces: full-range model first, then close-range with a stricter score. MediaPipe ignores its
+  own `min_detection_confidence`, so `_face_boxes` checks the score.
+- No face found = `analysis_status="completed"` with no frames. The daily run tries a failed
+  recording three times; "Run now" always tries again.
+- The video summary gives every viewer equal weight and is rebuilt when a recording is deleted.
 - Viewer identity (`viewer_id`) is revealed to admins (fixed: was incorrectly
   checking Django's `is_superuser` field which is always False with Firebase auth).
 - Use DRF serializers for new response fields; avoid manual dict construction.
@@ -228,7 +244,7 @@ Frontend:
 
 ## Pagination conventions
 - **Backend**: Use `safe_int_param(limit, default, 1, max)` + `safe_int_param(offset, 0, 0)` for list views that need pagination. Slice with `qs[offset:offset+limit]`. All unbounded list views now accept `limit`/`offset` params: `VideoFeedView`, `VideoManagementView`, `WebcamRecordingsView`, `VideoSearchView`.
-- **Frontend**: `VideoService.js` methods do NOT support server-side pagination yet. The Video.jsx page uses client-side `slice()` pagination (`12 VIDEOS_PER_PAGE`). Admin list pages fetch all data at once.
+- **Frontend**: `getVideoFeed` loads all pages of 100, `getVideoEmotionRecordings` loads 20 at a time. The Video.jsx page uses client-side `slice()` pagination (`12 VIDEOS_PER_PAGE`). Admin list pages fetch all data at once.
 - Always clamp `limit` between 1 and a reasonable max (50–200). `offset` is always `max(0, offset)`.
 
 ## Frontend request lifecycle
@@ -238,17 +254,18 @@ Frontend:
 ## Lazy loading
 - All `<img>` tags in scrollable lists (grids, admin tables, watch history, liked videos) use `loading="lazy"`.
 - Hero billboard image loads eagerly (above the fold, LCP-critical).
-- `React.lazy` + `Suspense` used in: `Home.jsx` (LoggedInView / NotLoggedInView), `Video.jsx` (AdCard), `Dashboard.jsx` (AdminDashboard).
+- All pages except home and sign-in use `lazyPage` in `Routes.jsx`. `React.lazy` + `Suspense` also used in: `Home.jsx` (LoggedInView / NotLoggedInView), `Video.jsx` (AdCard), `Dashboard.jsx` (AdminDashboard).
 
 ## Upload feedback UI (WebcamRecorder)
-- Upload overlay shows three states: **progress** (animated bar + percentage), **success** (green checkmark + "Go Back" button), **error** (red icon + error message + "Go Back" + "Retry" buttons).
+- Upload overlay shows three states: **progress** (animated bar + percentage), **success** (green checkmark + points + "Continue" button), **error** (red icon + error message + "Continue" + "Retry" buttons).
 - `uploadComplete` state keeps overlay visible after upload succeeds (instead of dismissing it).
-- Error state also keeps overlay visible; user clicks "Go Back" to dismiss and navigate back.
-- On "Go Back" click: clears `isUploading`, `uploadComplete`, `uploadError`, toasts, then navigates back one page (`navigate(-1)`).
+- Error state also keeps overlay visible until "Continue" or "Retry".
+- "Continue" closes the overlay and calls `onUploadFlowDone`, which opens the survey when
+  `GET /api/feedback/pending/?video=<id>` answers `can_submit: true`.
 - `CheckCircle` icon imported from lucide-react for success display.
-- `pendingBlobRef` stores the recording blob so it can be retried on failure.
+- `pendingSegmentsRef` stores the recorded parts so they can be retried on failure.
 - Error overlay shows the actual `error.message` from the catch block (not a generic message).
-- Retry button re-calls `uploadRecording(pendingBlobRef.current)` to re-attempt the upload.
+- Retry continues where it stopped: saved parts and uploaded files are not sent again.
 - Backend interaction endpoints (`view/`, `like/`, `share/`, `webcam-upload/`) use `videos/<int:video_id>/` — require integer PK, not UUID. VideoDetail passes `video?.id` (int PK from API response), not URL param `id` (UUID).
 See `.kilo/plans/1783710159599-emotion-analysis-pipeline.md` for the full,
 implementation-ready plan (models, endpoints, frontend, validation).

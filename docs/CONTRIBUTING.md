@@ -19,7 +19,7 @@ This project uses a **Django REST API backend** and a **React (Vite + TailwindCS
 2. Set up the backend:
    ```bash
    cd backend
-   pip install -r requirements.txt
+   pip install -r requirements-analysis.txt
    cp .env.example .env
    python manage.py migrate
    python manage.py runserver
