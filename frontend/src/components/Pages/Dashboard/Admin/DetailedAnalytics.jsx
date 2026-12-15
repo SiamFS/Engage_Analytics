@@ -7,6 +7,7 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid
 } from 'recharts';
 import VideoService, { RECORDINGS_PAGE_SIZE } from '../../../../utils/VideoService';
+import { isActiveRun, runProgressText } from '../../../../utils/analysisRun';
 import { AuthContext } from '../../../../contexts/AuthProvider/AuthProvider';
 
 const EMOTIONS = [
@@ -66,7 +67,7 @@ const DetailedAnalytics = () => {
   useEffect(() => {
     mountedRef.current = true;
     loadVideos();
-    if (isAdmin) loadRunStatus();
+    if (isAdmin) resumeRunStatus();
     return () => {
       mountedRef.current = false;
       if (pollTimerRef.current) {
@@ -147,9 +148,42 @@ const DetailedAnalytics = () => {
     try {
       const statusData = await VideoService.getEmotionAnalysisStatus();
       if (mountedRef.current) setRunStatus(statusData);
+      return statusData;
     } catch {
       if (mountedRef.current) setRunStatus(null);
+      return null;
     }
+  };
+
+  const resumeRunStatus = async () => {
+    const statusData = await loadRunStatus();
+    if (mountedRef.current && isActiveRun(statusData)) {
+      setIsRunning(true);
+      watchRun();
+    }
+  };
+
+  const watchRun = () => {
+    clearInterval(pollTimerRef.current);
+    const timer = setInterval(async () => {
+      try {
+        const statusData = await VideoService.getEmotionAnalysisStatus();
+        if (!mountedRef.current) { clearInterval(timer); return; }
+        setRunStatus(statusData);
+        if (statusData?.status !== 'running') {
+          clearInterval(timer);
+          pollTimerRef.current = null;
+          setIsRunning(false);
+          if (selectedVideoIdRef.current) loadAnalytics(selectedVideoIdRef.current);
+        }
+      } catch (err) {
+        console.error('Error polling analysis status:', err);
+        clearInterval(timer);
+        pollTimerRef.current = null;
+        setIsRunning(false);
+      }
+    }, 3000);
+    pollTimerRef.current = timer;
   };
 
   const handleSelectVideo = (e) => {
@@ -166,25 +200,7 @@ const DetailedAnalytics = () => {
     try {
       await VideoService.runEmotionAnalysis(selectedVideoId);
       loadRunStatus();
-      const timer = setInterval(async () => {
-        try {
-          const statusData = await VideoService.getEmotionAnalysisStatus();
-          if (!mountedRef.current) { clearInterval(timer); return; }
-          setRunStatus(statusData);
-          if (statusData?.status !== 'running') {
-            clearInterval(timer);
-            pollTimerRef.current = null;
-            setIsRunning(false);
-            if (selectedVideoId) loadAnalytics(selectedVideoId);
-          }
-        } catch (err) {
-          console.error('Error polling analysis status:', err);
-          clearInterval(timer);
-          pollTimerRef.current = null;
-          setIsRunning(false);
-        }
-      }, 3000);
-      pollTimerRef.current = timer;
+      watchRun();
     } catch (err) {
       console.error('Error starting emotion analysis:', err);
       if (mountedRef.current) {
@@ -206,14 +222,7 @@ const DetailedAnalytics = () => {
 
   const segments = computeSegments(timeline);
 
-  const progressText =
-    runStatus && runStatus.status === 'running'
-      ? `${runStatus.processed || 0} / ${runStatus.total || 0} processed`
-      : runStatus && runStatus.status === 'failed'
-      ? `Last run: FAILED — ${runStatus.error || 'Unknown error'}`
-      : runStatus
-      ? `Last run: ${runStatus.status} (${runStatus.processed || 0}/${runStatus.total || 0})`
-      : 'No runs yet';
+  const progressText = runProgressText(runStatus);
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6">
@@ -224,7 +233,7 @@ const DetailedAnalytics = () => {
         {isAdmin && (
           <div className="flex items-center gap-3">
             {runStatus && (
-              <span className={`text-sm max-w-[300px] truncate ${runStatus.status === 'failed' ? 'text-red-400' : 'text-gray-400'}`}>{progressText}</span>
+              <span className={`text-sm max-w-[420px] truncate ${runStatus.status === 'failed' ? 'text-red-400' : 'text-gray-400'}`}>{progressText}</span>
             )}
             <Button
               color="blue"
@@ -311,7 +320,7 @@ const DetailedAnalytics = () => {
               </div>
             )}
             <ul className="list-disc list-inside text-sm space-y-1 ml-1">
-              <li>Recordings are analyzed daily at 12:00 PM (BD time).</li>
+              <li>Automatic analysis is off. An admin starts it for each video.</li>
               {(!summary || summary.completed_recordings === 0) && (
                 <li>Ensure webcam recordings are fully uploaded (must show green checkmark after recording).</li>
               )}
