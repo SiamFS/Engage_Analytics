@@ -17,7 +17,7 @@ class ApiConfig(AppConfig):
 
         logger = logging.getLogger(__name__)
 
-        @receiver(pre_delete, sender="api.Video")
+        @receiver(pre_delete, sender="api.Video", weak=False)
         def cleanup_video_blobs(sender, instance, **kwargs):
             from api.services.storage_service import StorageService
             if instance.video_url:
@@ -25,7 +25,7 @@ class ApiConfig(AppConfig):
             if instance.thumbnail_url:
                 StorageService.delete_blob_from_url(instance.thumbnail_url)
 
-        @receiver(pre_delete, sender="api.WebcamRecording")
+        @receiver(pre_delete, sender="api.WebcamRecording", weak=False)
         def cleanup_recording_blobs(sender, instance, **kwargs):
             from api.services.storage_service import StorageService
             if instance.recording_url:

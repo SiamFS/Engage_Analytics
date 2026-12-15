@@ -130,11 +130,12 @@ Frontend:
   Render start command: `gunicorn -c gunicorn.conf.py backend.wsgi`.
 
 ## CI/CD
-- `.github/workflows/deploy.yml`: triggered on push to `main`.
-- Three sequential jobs: `test-backend` (pytest on ephemeral PG) → `test-frontend`
-  (npm ci + build) → `deploy` (curl Render deploy hook).
-- Firebase env vars must be mirrored as GitHub secrets. Do NOT add `B2_*` there:
-  tests must never reach real storage.
+- `.github/workflows/ci.yml`: on push/PR to `main`; `test-backend` (pytest on ephemeral
+  PG) and `test-frontend` (vitest + build). Needs no secrets. Never add `B2_*`,
+  `DATABASE_URL` or Firebase secrets to it.
+- CI does not deploy. Deploy from the Render dashboard.
+- `pre_delete` file-cleanup hooks in `apps.py` must keep `weak=False`; with
+  `DEBUG=False` Django otherwise drops them and files are never deleted.
 
 ## Migrations
 - Migration `0010_uuid_indexes_and_duration.py` adds:

@@ -1,8 +1,10 @@
+import weakref
 from io import StringIO
 from unittest.mock import patch
 
 import pytest
 from django.core.management import call_command
+from django.db.models.signals import pre_delete
 from django.urls import reverse
 from rest_framework.test import APIClient
 
@@ -128,3 +130,11 @@ class TestPurgeLegacyMedia:
             get_client.assert_not_called()
         assert list(Video.objects.all()) == [new]
         assert list(WebcamRecording.objects.all()) == [new_rec]
+
+
+class TestCleanupHooks:
+    @pytest.mark.parametrize("model", [Video, WebcamRecording])
+    def test_file_cleanup_hook_is_strongly_referenced(self, model):
+        hooks = [entry[1] for entry in pre_delete.receivers if entry[0][1] == id(model)]
+        assert hooks
+        assert not any(isinstance(hook, weakref.ReferenceType) for hook in hooks)
