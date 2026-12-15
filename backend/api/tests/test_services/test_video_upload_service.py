@@ -49,8 +49,8 @@ class TestVideoUploadService:
         assert thumbnail_view_url == "https://example.com/thumbnail-view?sas=token4"
         
         # Verify the storage service methods were called correctly
-        mock_get_video_urls.assert_called_once_with(filename)
-        mock_get_thumbnail_urls.assert_called_once_with(filename)
+        assert mock_get_video_urls.call_args.args[0].endswith(f"/{filename}")
+        assert mock_get_thumbnail_urls.call_args.args[0].endswith(f"/{filename}")
 
     @patch('api.services.storage_service.StorageService.get_video_urls')
     @patch('api.services.storage_service.StorageService.get_thumbnail_urls')
@@ -68,7 +68,7 @@ class TestVideoUploadService:
         assert result == (None, None, None, None)
         
         # Verify the storage service method was called
-        mock_get_video_urls.assert_called_once_with(filename)
+        assert mock_get_video_urls.call_args.args[0].endswith(f"/{filename}")
         # Thumbnail URLs should not be called due to exception in video URLs
         mock_get_thumbnail_urls.assert_not_called()
 
@@ -93,8 +93,8 @@ class TestVideoUploadService:
         assert result == (None, None, None, None)
         
         # Verify the storage service methods were called
-        mock_get_video_urls.assert_called_once_with(filename)
-        mock_get_thumbnail_urls.assert_called_once_with(filename)
+        assert mock_get_video_urls.call_args.args[0].endswith(f"/{filename}")
+        assert mock_get_thumbnail_urls.call_args.args[0].endswith(f"/{filename}")
 
     def test_save_video_metadata_success(self, test_user):
         """Test successfully saving video metadata."""

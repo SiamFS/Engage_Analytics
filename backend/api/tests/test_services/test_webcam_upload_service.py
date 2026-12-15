@@ -62,7 +62,7 @@ class TestWebcamUploadService:
         assert view_url == mock_view_url
         
         # Verify StorageService was called with the correct filename
-        mock_get_urls.assert_called_once_with(filename)
+        assert mock_get_urls.call_args.args[0].endswith(f"/{filename}")
 
     @patch('api.services.storage_service.StorageService.get_emotion_urls')
     def test_prepare_webcam_upload_handles_exception(self, mock_get_urls):
@@ -78,7 +78,7 @@ class TestWebcamUploadService:
         assert view_url is None
         
         # Verify StorageService was called with the correct filename
-        mock_get_urls.assert_called_once_with(filename)
+        assert mock_get_urls.call_args.args[0].endswith(f"/{filename}")
 
     def test_create_webcam_recording_success(self, test_video, test_user):
         """Test successful creation of webcam recording entry."""

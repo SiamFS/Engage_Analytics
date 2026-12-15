@@ -19,7 +19,9 @@ class WebcamUploadService:
         Returns: (upload_url, view_url)
         """
         try:
-            upload_url, view_url = StorageService.get_emotion_urls(filename)
+            upload_url, view_url = StorageService.get_emotion_urls(
+                StorageService.unique_key(filename)
+            )
             return upload_url, view_url
         except Exception as e:
             logger.error(
@@ -121,7 +123,7 @@ class WebcamUploadService:
             thumbnail_bytes = buf.getvalue()
 
             upload_url, view_url = StorageService.get_thumbnail_urls(
-                f"thumb_{recording.id}_{recording.filename or 'recording'}.jpg"
+                f"recording_{recording.uuid}.jpg"
             )
             if not upload_url:
                 logger.warning(f"Failed to get thumbnail presigned URLs for recording {recording_id}")

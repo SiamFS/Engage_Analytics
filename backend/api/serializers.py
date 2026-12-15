@@ -29,7 +29,7 @@ from api.services.multipart_upload_service import (
 from api.services.storage_service import StorageService
 
 class FilenameSerializer(serializers.Serializer):
-    filename = serializers.CharField(required=True)
+    filename = serializers.CharField(required=True, max_length=200)
 
 class UserSearchSerializer(serializers.Serializer):
     email = serializers.EmailField(required=True)
@@ -77,6 +77,18 @@ class UserBasicSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class UploaderSerializer(UserBasicSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        viewer = getattr(self.context.get("request"), "user", None)
+        is_allowed = viewer and viewer.is_authenticated and (
+            viewer.role == "admin" or viewer.pk == instance.pk
+        )
+        if not is_allowed:
+            data.pop("email")
+        return data
+
+
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
@@ -92,7 +104,7 @@ class UserSerializer(serializers.ModelSerializer):
             "photo_url",
             "devices",
         ]
-        read_only_fields = ["firebase_uid", "is_active", "date_joined", "role"]
+        read_only_fields = ["email", "firebase_uid", "is_active", "date_joined", "role"]
 
 
 class AdminActionSerializer(serializers.Serializer):
@@ -100,7 +112,7 @@ class AdminActionSerializer(serializers.Serializer):
 
 
 class VideoSerializer(VideoLinksMixin, serializers.ModelSerializer):
-    uploader = UserBasicSerializer(read_only=True)
+    uploader = UploaderSerializer(read_only=True)
 
     class Meta:
         model = Video
@@ -135,7 +147,7 @@ class VideoSerializer(VideoLinksMixin, serializers.ModelSerializer):
 
 
 class VideoFeedSerializer(serializers.ModelSerializer):
-    uploader = UserBasicSerializer(read_only=True)
+    uploader = UploaderSerializer(read_only=True)
     thumbnail_url = serializers.SerializerMethodField()
 
     class Meta:
@@ -171,7 +183,7 @@ class VideoUploadPartsSerializer(serializers.Serializer):
 
 
 class VideoDetailSerializer(VideoLinksMixin, serializers.ModelSerializer):
-    uploader = UserBasicSerializer(read_only=True)
+    uploader = UploaderSerializer(read_only=True)
     is_liked = serializers.SerializerMethodField()
     frontend_url = serializers.SerializerMethodField()
 

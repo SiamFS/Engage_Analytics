@@ -634,7 +634,7 @@ const VideoDetail = () => {
               </div>
               <div>
                 <p className="text-sm font-medium text-white">
-                  {video.uploader_name || video.uploader?.email || 'Video Creator'}
+                  {[video.uploader?.first_name, video.uploader?.last_name].filter(Boolean).join(' ') || 'Video Creator'}
                 </p>
                 <p className="text-xs text-brand-400 flex items-center gap-1">
                   <ChartBar size={12} />

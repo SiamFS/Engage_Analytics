@@ -17,11 +17,10 @@ class VideoUploadService:
         Returns: (video_upload_url, video_view_url, thumbnail_upload_url, thumbnail_view_url)
         """
         try:
-            video_upload_url, video_view_url = StorageService.get_video_urls(
-                filename
-            )
+            key = StorageService.unique_key(filename)
+            video_upload_url, video_view_url = StorageService.get_video_urls(key)
             thumbnail_upload_url, thumbnail_view_url = (
-                StorageService.get_thumbnail_urls(filename)
+                StorageService.get_thumbnail_urls(key)
             )
             return (
                 video_upload_url,

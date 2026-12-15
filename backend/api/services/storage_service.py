@@ -1,6 +1,7 @@
 import logging
 import os
 import tempfile
+import uuid
 from functools import lru_cache
 from typing import Optional, Tuple
 from urllib.parse import quote, unquote, urlparse
@@ -79,6 +80,11 @@ class StorageService:
             Params={"Bucket": bucket, "Key": key},
             ExpiresIn=int(expiry_hours * 3600),
         )
+
+    @staticmethod
+    def unique_key(filename: str) -> str:
+        name = filename.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+        return f"{uuid.uuid4().hex}/{name or 'file'}"
 
     @classmethod
     def _url_pair(cls, bucket: str, key: str) -> Tuple[str, str]:

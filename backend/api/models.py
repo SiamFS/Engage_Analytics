@@ -186,7 +186,8 @@ class Video(models.Model):
             user.role == "admin" or self.uploader_id == user.pk
         ):
             return True
-        return self.upload_status == "completed" and self.visibility != "private"
+        expired = self.auto_private_after and self.auto_private_after < timezone.now()
+        return self.upload_status == "completed" and self.visibility != "private" and not expired
 
     @classmethod
     def _public_available_qs(cls):
