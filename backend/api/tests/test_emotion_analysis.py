@@ -192,7 +192,7 @@ class TestRunEmotionAnalysisCommand:
             EmotionAnalysisService, "_extract_faces", side_effect=lambda *a, **k: fake_frames()
         ), patch.object(
             EmotionAnalysisService, "_classify_face", side_effect=fake_classify
-        ):
+        ), patch("api.management.commands.run_emotion_analysis.notify_if_model_changed"):
             out = StringIO()
             call_command("run_emotion_analysis", stdout=out)
 

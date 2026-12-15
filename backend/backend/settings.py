@@ -275,10 +275,7 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 
 # Emotion analysis (runs in .github/workflows/emotion-analysis.yml)
-HF_EMOTION_MODEL = os.getenv('HF_EMOTION_MODEL', 'trpakov/vit-face-expression')
-HF_EMOTION_MODEL_REVISION = os.getenv(
-    'HF_EMOTION_MODEL_REVISION', 'ef0bc6fc34241b6587e7e009e7711357be28c024'
-)
+EMOTION_MODEL_DIR = os.getenv('EMOTION_MODEL_DIR', str(BASE_DIR / '.emotion-model'))
 GITHUB_ANALYSIS_TOKEN = os.getenv('GITHUB_ANALYSIS_TOKEN')
 GITHUB_REPO = os.getenv('GITHUB_REPO', 'SiamFS/Engage_Analytics')
 ANALYSIS_FRAME_RATE = int(os.getenv('ANALYSIS_FRAME_RATE', '1'))

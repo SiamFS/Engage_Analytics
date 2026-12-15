@@ -1,7 +1,7 @@
 # AGENTS.md — EngageAnalytics (h3cker)
 
 Video emotion analytics for ad effectiveness. Viewers watch ads (optionally with
-webcam on); webcam recordings are stored on Backblaze B2; a daily batch runs a
+webcam on); webcam recordings are stored on Backblaze B2; a GitHub job runs a
 facial-emotion model and produces per-video + per-viewer analytics.
 
 ## Stack
@@ -53,8 +53,8 @@ Frontend:
 - Emotion analytics: `management/commands/run_emotion_analysis.py` (also callable
   from `POST /api/admin/run-emotion-analysis/`) downloads recordings, samples
   frames, crops faces (mediapipe), runs the ONNX model, stores
-  `EmotionFrame`, aggregates `VideoEmotionSummary`. Scheduled daily ~12pm BD by
-  `.github/workflows/emotion-analysis.yml`; admin "Run now" dispatches that workflow
+  `EmotionFrame`, aggregates `VideoEmotionSummary`. It has no schedule: admin "Run now"
+  dispatches `.github/workflows/emotion-analysis.yml` for the selected video
   (needs `GITHUB_ANALYSIS_TOKEN` on Render). See `docs/EMOTION_ANALYSIS.md`.
 
 ## Conventions
@@ -117,8 +117,8 @@ Frontend:
 - Chrome recordings have no length and may report 1000 fps: read frames by `CAP_PROP_POS_MSEC`.
 - Faces: full-range model first, then close-range with a stricter score. MediaPipe ignores its
   own `min_detection_confidence`, so `_face_boxes` checks the score.
-- No face found = `analysis_status="completed"` with no frames. The daily run tries a failed
-  recording three times; "Run now" always tries again.
+- No face found = `analysis_status="completed"` with no frames. "Run now" always tries a failed
+  recording again.
 - The video summary gives every viewer equal weight and is rebuilt when a recording is deleted.
 - Viewer identity (`viewer_id`) is revealed to admins (fixed: was incorrectly
   checking Django's `is_superuser` field which is always False with Firebase auth).
@@ -232,6 +232,8 @@ Frontend:
   event listener churn on every frame. Use refs for values needed in event
   handlers (`isPlayingRef`, `webcamPermissionRef`) and isolate `beforeunload`
   into its own effect.
+- The model files come from the GitHub Release `emotion-model-v1` (Hugging Face is the backup) and are
+  checked by SHA-256 in `api/services/emotion_model_files.py`. Never switch the model automatically.
 - If the model cannot load, the run fails before claiming recordings, so they stay `pending`.
 - `DashboardHome.jsx` route links must match actual routes in `Routes.jsx`.
   The old `/dashboard/admin/users`, `/dashboard/admin/videos`,

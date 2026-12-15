@@ -1,5 +1,4 @@
 -r requirements.txt
-huggingface_hub==1.23.0
 mediapipe==0.10.21
 opencv-contrib-python==4.10.0.84
 Pillow>=11.0.0
