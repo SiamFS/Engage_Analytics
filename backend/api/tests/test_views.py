@@ -594,7 +594,6 @@ class TestWebcamUploadView:
         """Test successfully generating webcam upload URL and awarding points."""
         mock_generate_sas.side_effect = [
             'http://mockstorage.com/upload?sas=upload_token', # Upload URL
-            'http://mockstorage.com/view?sas=view_token'      # View URL
         ]
         # Mock PointsService return value
         viewer_profile.points = 5 # Simulate points being added
@@ -608,7 +607,7 @@ class TestWebcamUploadView:
         assert 'upload_url' in response.data
         assert 'recording_id' in response.data
         assert response.data['message'] == 'Successfully generated upload link.'
-        assert mock_generate_sas.call_count == 2
+        assert mock_generate_sas.call_count == 1
         mock_award_points.assert_not_called()
         assert WebcamRecording.objects.filter(video=test_video, recorder=test_user).exists()
 

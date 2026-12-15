@@ -21,6 +21,7 @@ from api.models import (
     UploadRequest,
     UploadRequestStatusLog,
 )
+from api.services.storage_service import StorageService
 
 class FilenameSerializer(serializers.Serializer):
     filename = serializers.CharField(required=True)
@@ -53,6 +54,17 @@ class OnboardingSerializer(serializers.ModelSerializer):
         read_only_fields = ["onboarding_completed"]
 
 
+class VideoLinksMixin(serializers.Serializer):
+    video_url = serializers.SerializerMethodField()
+    thumbnail_url = serializers.SerializerMethodField()
+
+    def get_video_url(self, obj):
+        return StorageService.video_view_url(obj.video_url)
+
+    def get_thumbnail_url(self, obj):
+        return StorageService.video_view_url(obj.thumbnail_url)
+
+
 class UserBasicSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
@@ -82,7 +94,7 @@ class AdminActionSerializer(serializers.Serializer):
     user_id = serializers.IntegerField(required=True)
 
 
-class VideoSerializer(serializers.ModelSerializer):
+class VideoSerializer(VideoLinksMixin, serializers.ModelSerializer):
     uploader = UserBasicSerializer(read_only=True)
 
     class Meta:
@@ -117,6 +129,7 @@ class VideoSerializer(serializers.ModelSerializer):
 
 class VideoFeedSerializer(serializers.ModelSerializer):
     uploader = UserBasicSerializer(read_only=True)
+    thumbnail_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Video
@@ -133,8 +146,11 @@ class VideoFeedSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def get_thumbnail_url(self, obj):
+        return StorageService.video_view_url(obj.thumbnail_url)
 
-class VideoDetailSerializer(serializers.ModelSerializer):
+
+class VideoDetailSerializer(VideoLinksMixin, serializers.ModelSerializer):
     uploader = UserBasicSerializer(read_only=True)
     is_liked = serializers.SerializerMethodField()
     frontend_url = serializers.SerializerMethodField()
@@ -262,6 +278,8 @@ class WebcamRecordingSerializer(serializers.ModelSerializer):
     recorder = UserBasicSerializer(read_only=True)
     video = VideoFeedSerializer(read_only=True)
     video_id = serializers.IntegerField(read_only=True)
+    recording_url = serializers.SerializerMethodField()
+    thumbnail_url = serializers.SerializerMethodField()
 
     class Meta:
         model = WebcamRecording
@@ -280,6 +298,12 @@ class WebcamRecordingSerializer(serializers.ModelSerializer):
             "analysis_error",
         ]
         read_only_fields = fields
+
+    def get_recording_url(self, obj):
+        return StorageService.recording_view_url(obj.recording_url)
+
+    def get_thumbnail_url(self, obj):
+        return StorageService.recording_view_url(obj.thumbnail_url)
 
 
 class VideoEmotionSummarySerializer(serializers.ModelSerializer):

@@ -782,8 +782,8 @@ class VideoEmotionRecordingsView(generics.GenericAPIView):
             entry = {
                 "recording_id": recording.id,
                 "filename": recording.filename,
-                "recording_url": recording.recording_url,
-                "thumbnail_url": recording.thumbnail_url,
+                "recording_url": StorageService.recording_view_url(recording.recording_url),
+                "thumbnail_url": StorageService.recording_view_url(recording.thumbnail_url),
                 "analysis_status": recording.analysis_status,
                 "upload_status": recording.upload_status,
                 "analysis_error": recording.analysis_error,

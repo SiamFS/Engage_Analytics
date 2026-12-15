@@ -261,7 +261,8 @@ B2_WEBCAM_BUCKET = os.getenv('B2_WEBCAM_BUCKET')
 
 # Presigned URL expiry (hours)
 STORAGE_UPLOAD_EXPIRY_HOURS = 1
-STORAGE_VIEW_EXPIRY_HOURS = 48
+VIDEO_VIEW_EXPIRY_HOURS = 3
+RECORDING_VIEW_EXPIRY_HOURS = 0.25
 
 if sentry_sdk and ENVIRONMENT == 'PROD' and os.getenv('SENTRY_DSN'):
     sentry_sdk.init(

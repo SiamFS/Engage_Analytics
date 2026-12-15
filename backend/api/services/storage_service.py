@@ -1,12 +1,33 @@
 import logging
 import os
 import tempfile
+from functools import lru_cache
 from typing import Optional, Tuple
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from django.conf import settings
+from django.core.cache import cache
+
+from api.services.cache_service import make_cache_key
 
 logger = logging.getLogger(__name__)
+
+VIEW_URL_REUSE_SECONDS = 3600
+
+
+@lru_cache(maxsize=4)
+def _build_client(endpoint_url: str, key_id: str, application_key: str, region: str):
+    import boto3
+    from botocore.config import Config
+
+    return boto3.client(
+        "s3",
+        endpoint_url=endpoint_url,
+        aws_access_key_id=key_id,
+        aws_secret_access_key=application_key,
+        region_name=region,
+        config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+    )
 
 
 class StorageService:
@@ -37,25 +58,20 @@ class StorageService:
 
     @classmethod
     def get_client(cls):
-        import boto3
-        from botocore.config import Config
-
         if not cls.is_configured():
             raise RuntimeError("Object storage is not configured")
 
         creds = cls.get_storage_credentials()
-        return boto3.client(
-            "s3",
-            endpoint_url=creds["endpoint_url"],
-            aws_access_key_id=creds["key_id"],
-            aws_secret_access_key=creds["application_key"],
-            region_name=cls._region_from_endpoint(creds["endpoint_url"]),
-            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+        return _build_client(
+            creds["endpoint_url"],
+            creds["key_id"],
+            creds["application_key"],
+            cls._region_from_endpoint(creds["endpoint_url"]),
         )
 
     @classmethod
     def generate_presigned_url(
-        cls, bucket: str, key: str, method: str, expiry_hours: int
+        cls, bucket: str, key: str, method: str, expiry_hours: float
     ) -> str:
         client_method = "put_object" if method == "PUT" else "get_object"
         return cls.get_client().generate_presigned_url(
@@ -69,10 +85,29 @@ class StorageService:
         upload_url = cls.generate_presigned_url(
             bucket, key, "PUT", settings.STORAGE_UPLOAD_EXPIRY_HOURS
         )
-        view_url = cls.generate_presigned_url(
-            bucket, key, "GET", settings.STORAGE_VIEW_EXPIRY_HOURS
+        return upload_url, f"{settings.B2_ENDPOINT_URL}/{bucket}/{quote(key)}"
+
+    @classmethod
+    def _view_url(cls, object_url: Optional[str], expiry_hours: float) -> Optional[str]:
+        parsed = cls.parse_object_url(object_url)
+        if not parsed or not cls.is_configured():
+            return object_url
+        return cls.generate_presigned_url(*parsed, "GET", expiry_hours)
+
+    @classmethod
+    def video_view_url(cls, object_url: Optional[str]) -> Optional[str]:
+        if not cls.parse_object_url(object_url):
+            return object_url
+        cache_key = make_cache_key("view-url", object_url.split("?")[0])
+        return cache.get_or_set(
+            cache_key,
+            lambda: cls._view_url(object_url, settings.VIDEO_VIEW_EXPIRY_HOURS),
+            VIEW_URL_REUSE_SECONDS,
         )
-        return upload_url, view_url
+
+    @classmethod
+    def recording_view_url(cls, object_url: Optional[str]) -> Optional[str]:
+        return cls._view_url(object_url, settings.RECORDING_VIEW_EXPIRY_HOURS)
 
     @classmethod
     def get_video_urls(cls, filename):
