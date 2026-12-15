@@ -2,7 +2,7 @@ import logging
 from typing import Dict, Tuple
 
 from django.db import transaction
-from django.db.models import Avg, Count
+from django.db.models import Avg, Count, F
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -14,6 +14,7 @@ from api.services.points_service import PointsService
 logger = logging.getLogger(__name__)
 
 MAX_TEXT_LENGTH = 2000
+FEEDBACK_POINTS = 3
 RATING_TYPES = ("star_rating", "emoji_rating")
 
 
@@ -31,12 +32,15 @@ class FeedbackService:
 
     @classmethod
     def can_submit(cls, user: User, video: Video) -> bool:
-        return (
-            video.uploader_id != user.pk
-            and video.is_viewable_by(user)
-            and not cls.has_submitted_feedback(user, video)
-            and cls.get_active_questions().exists()
-        )
+        return video.is_viewable_by(user) and not cls.has_submitted_feedback(user, video)
+
+    @staticmethod
+    def points_for(user: User, video: Video) -> int:
+        return 0 if video.uploader_id == user.pk else FEEDBACK_POINTS
+
+    @staticmethod
+    def counted_responses():
+        return FeedbackResponse.objects.exclude(video__uploader=F("user"))
 
     @staticmethod
     def _clean_answer(question: SurveyQuestion, value):
@@ -90,7 +94,9 @@ class FeedbackService:
                     "completed_at": timezone.now(),
                 },
             )
-            points = PointsService.award_points_for_feedback(user)[1] if created else 0
+            points = cls.points_for(user, video) if created else 0
+            if points:
+                PointsService.award_points_for_feedback(user, points)
         if created:
             NotificationService.notify_admins(
                 notification_type="feedback_submitted",
@@ -115,7 +121,7 @@ class FeedbackService:
 
     @staticmethod
     def calculate_analytics():
-        base = FeedbackResponse.objects.all()
+        base = FeedbackService.counted_responses()
         total = base.count()
 
         agg = base.aggregate(avg_rating=Avg("rating"))

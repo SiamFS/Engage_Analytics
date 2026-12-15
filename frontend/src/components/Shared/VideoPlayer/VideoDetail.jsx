@@ -240,6 +240,7 @@ const VideoDetail = () => {
   const [myEmotion, setMyEmotion] = useState(null);
   const [myEmotionLoading, setMyEmotionLoading] = useState(false);
   const [showFeedbackPopup, setShowFeedbackPopup] = useState(false);
+  const [surveyPoints, setSurveyPoints] = useState(0);
   const shownVideoIdRef = useRef(null);
   shownVideoIdRef.current = loading ? null : video?.id;
   const popupShownRef = useRef(false);
@@ -382,8 +383,9 @@ const VideoDetail = () => {
     if (popupShownRef.current || !user || !pk) return;
     popupShownRef.current = true;
 
-    const canSubmit = await FeedbackService.canSubmit(pk).catch(() => false);
-    if (!canSubmit || shownVideoIdRef.current !== pk) return;
+    const survey = await FeedbackService.getSurveyStatus(pk).catch(() => null);
+    if (!survey?.can_submit || shownVideoIdRef.current !== pk) return;
+    setSurveyPoints(survey.points);
     if (document.fullscreenElement) {
       await document.exitFullscreen().catch(() => {});
     }
@@ -719,6 +721,7 @@ const VideoDetail = () => {
       {showFeedbackPopup && (
         <FeedbackPopup
           videoId={video?.id}
+          points={surveyPoints}
           onClose={() => setShowFeedbackPopup(false)}
           onComplete={() => setShowFeedbackPopup(false)}
         />

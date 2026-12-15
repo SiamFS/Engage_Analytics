@@ -38,6 +38,16 @@ describe('FeedbackPopup', () => {
     );
   });
 
+  it('offers to rate or skip and says how many points it pays', () => {
+    const onClose = vi.fn();
+    const { rerender } = render(<FeedbackPopup videoId={9} points={3} onClose={onClose} />);
+    expect(screen.getByText('Rate This Ad')).toBeTruthy();
+    expect(screen.getByText('Skip')).toBeTruthy();
+    expect(screen.getByText(/Earn 3 points/)).toBeTruthy();
+    rerender(<FeedbackPopup videoId={9} points={0} onClose={onClose} />);
+    expect(screen.getByText(/earns 0 points/)).toBeTruthy();
+  });
+
   it('does not promise points that were not paid', async () => {
     FeedbackService.submitFeedback.mockResolvedValue({ points_awarded: 0 });
     await open();

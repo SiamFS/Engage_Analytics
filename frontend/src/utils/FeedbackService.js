@@ -8,9 +8,8 @@ class FeedbackService {
     return ApiService.get('feedback/questions/');
   }
 
-  static async canSubmit(videoId) {
-    const status = await ApiService.get(`feedback/pending/?video=${videoId}`);
-    return Boolean(status?.can_submit);
+  static async getSurveyStatus(videoId) {
+    return ApiService.get(`feedback/pending/?video=${videoId}`);
   }
 
   static async submitFeedback(data) {

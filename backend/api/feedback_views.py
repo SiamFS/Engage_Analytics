@@ -92,8 +92,6 @@ class SubmitFeedbackView(generics.CreateAPIView):
         data = serializer.validated_data
 
         video = get_object_or_404(Video, id=data["video"])
-        if video.uploader_id == request.user.pk:
-            return Response({"error": "You cannot rate your own ad."}, status=status.HTTP_403_FORBIDDEN)
         if not video.is_viewable_by(request.user):
             return Response({"error": "This video is not available."}, status=status.HTTP_403_FORBIDDEN)
 
@@ -112,10 +110,11 @@ class FeedbackPendingCheckView(generics.GenericAPIView):
         video_id = optional_int_param(request, "video")
         video = Video.objects.filter(id=video_id).first() if video_id else None
         if video_id and not video:
-            return Response({"has_feedback": False, "can_submit": False})
+            return Response({"has_feedback": False, "can_submit": False, "points": 0})
         return Response({
             "has_feedback": FeedbackService.has_submitted_feedback(request.user, video),
             "can_submit": bool(video) and FeedbackService.can_submit(request.user, video),
+            "points": FeedbackService.points_for(request.user, video) if video else 0,
         })
 
 
@@ -196,7 +195,7 @@ class FeedbackAnalyticsView(generics.GenericAPIView):
 
     def get(self, request):
         data = FeedbackService.calculate_analytics()
-        base = FeedbackResponse.objects.all()
+        base = FeedbackService.counted_responses()
         total = base.count()
         consent_count = base.filter(consent_to_improve=True).count()
         data["consent_rate"] = round(consent_count / total * 100, 1) if total else 0.0

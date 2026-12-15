@@ -36,7 +36,7 @@ StarRating.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
-const FeedbackPopup = ({ videoId, onClose, onComplete }) => {
+const FeedbackPopup = ({ videoId, points = 0, onClose, onComplete }) => {
   const [visible, setVisible] = useState(true);
   const [active, setActive] = useState(false);
   const [step, setStep] = useState('prompt');
@@ -167,7 +167,10 @@ const FeedbackPopup = ({ videoId, onClose, onComplete }) => {
                     Your opinion helps advertisers create better content.
                   </p>
                   <p className="text-yellow-400 text-xs font-medium mb-6 flex items-center justify-center gap-1">
-                    <Star size={14} className="fill-yellow-400" /> Earn 3 points for sharing your feedback!
+                    <Star size={14} className="fill-yellow-400" />
+                    {points > 0
+                      ? `Earn ${points} points for sharing your feedback!`
+                      : 'This is your own ad, so it earns 0 points.'}
                   </p>
                   <div className="flex gap-3 justify-center">
                     <button
@@ -319,6 +322,7 @@ const FeedbackPopup = ({ videoId, onClose, onComplete }) => {
 
 FeedbackPopup.propTypes = {
   videoId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
+  points: PropTypes.number,
   onClose: PropTypes.func.isRequired,
   onComplete: PropTypes.func,
 };

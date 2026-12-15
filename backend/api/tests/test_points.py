@@ -224,24 +224,28 @@ class TestSurveyPoints:
         hide(video, how)
         assert submit(viewer, video, answers(questions)).status_code == 403
 
-    def test_own_ad_cannot_be_rated(self, video, owner, questions):
-        assert submit(owner, video, answers(questions)).status_code == 403
+    def test_own_ad_pays_nothing_and_is_not_counted(self, video, owner, viewer, questions):
+        own = submit(owner, video, answers(questions, stars=5))
+        assert (own.status_code, own.json()["points_awarded"], points(owner)) == (201, 0, 0)
+        submit(viewer, video, answers(questions, stars=2))
+        data = as_user(make_user("admin", "adm")).get("/api/admin/feedback/analytics/").json()
+        assert (data["total_responses"], data["average_rating"]) == (1, 2)
 
 
 class TestSurveyAccess:
     def pending(self, user, video_id):
         return as_user(user).get(f"/api/feedback/pending/?video={video_id}")
 
-    def test_popup_is_offered_only_when_useful(self, video, viewer, owner, questions):
-        assert self.pending(viewer, video.id).json() == {"has_feedback": False, "can_submit": True}
-        assert self.pending(owner, video.id).json()["can_submit"] is False
+    def test_popup_is_offered_until_answered(self, video, viewer, owner, questions):
+        assert self.pending(viewer, video.id).json() == {"has_feedback": False, "can_submit": True, "points": 3}
+        assert self.pending(owner, video.id).json() == {"has_feedback": False, "can_submit": True, "points": 0}
         submit(viewer, video, answers(questions))
-        assert self.pending(viewer, video.id).json() == {"has_feedback": True, "can_submit": False}
+        assert self.pending(viewer, video.id).json() == {"has_feedback": True, "can_submit": False, "points": 3}
         assert self.pending(viewer, 999999).json()["can_submit"] is False
         assert self.pending(viewer, "abc").status_code == 400
 
-    def test_popup_is_not_offered_without_questions(self, video, viewer):
-        assert self.pending(viewer, video.id).json()["can_submit"] is False
+    def test_popup_is_offered_without_questions(self, video, viewer):
+        assert self.pending(viewer, video.id).json()["can_submit"] is True
 
     def test_anonymous_answer_hides_the_person(self, video, viewer, questions):
         feedback_id = submit(viewer, video, answers(questions), is_anonymous=True).json()["id"]

@@ -41,6 +41,8 @@ const DetailedAnalytics = () => {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
+  const failureReason = recordings.find(r => r.analysis_error)?.analysis_error;
+
   const handleDeleteRecording = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -295,12 +297,15 @@ const DetailedAnalytics = () => {
                   <p>Recordings ready for analysis: <span className="text-green-400 font-medium">{summary.completed_recordings}</span></p>
                 )}
                 {summary.failed_recordings > 0 && (
-                  <p className="text-red-400">Failed analyses: <span className="font-medium">{summary.failed_recordings}</span> — check the table below for error details</p>
+                  <p className="text-red-400">Failed analyses: <span className="font-medium">{summary.failed_recordings}</span>{failureReason && ` — ${failureReason}`}</p>
+                )}
+                {summary.pending_recordings > 0 && (
+                  <p className="text-blue-400">Waiting for analysis: <span className="font-medium">{summary.pending_recordings}</span></p>
                 )}
                 {summary.no_faces_recordings > 0 && (
                   <p className="text-yellow-400">No faces detected: <span className="font-medium">{summary.no_faces_recordings}</span> — analysis ran but found no face in webcam. Ensure proper lighting and face visibility.</p>
                 )}
-                {summary.total_recordings > 0 && summary.completed_recordings === 0 && (
+                {summary.total_recordings > 0 && !summary.completed_recordings && !summary.failed_recordings && !summary.pending_recordings && (
                   <p className="text-yellow-400">No recordings are fully uploaded yet. Ensure the green checkmark appears after recording.</p>
                 )}
               </div>
