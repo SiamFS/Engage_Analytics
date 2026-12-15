@@ -1,29 +1,71 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import PropTypes from 'prop-types';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Star, Send, ChevronRight, ThumbsUp } from 'lucide-react';
+import { X, Star, ChevronRight, ThumbsUp } from 'lucide-react';
 import FeedbackService from '../../../utils/FeedbackService';
+
+const StarRating = ({ value, onChange }) => {
+  const [hovered, setHovered] = useState(0);
+  const shown = hovered || value;
+
+  return (
+    <div className="flex gap-1">
+      {[1, 2, 3, 4, 5].map(n => (
+        <button
+          key={n}
+          type="button"
+          aria-label={`${n} star${n > 1 ? 's' : ''}`}
+          aria-pressed={value === n}
+          onClick={() => onChange(n)}
+          onMouseEnter={() => setHovered(n)}
+          onMouseLeave={() => setHovered(0)}
+          className={`p-1 transition-transform ${shown >= n ? 'scale-110' : ''}`}
+        >
+          <Star
+            size={28}
+            className={`${n <= shown ? 'fill-yellow-400 text-yellow-400' : 'text-gray-500'} transition-colors`}
+          />
+        </button>
+      ))}
+    </div>
+  );
+};
+
+StarRating.propTypes = {
+  value: PropTypes.number,
+  onChange: PropTypes.func.isRequired,
+};
 
 const FeedbackPopup = ({ videoId, onClose, onComplete }) => {
   const [visible, setVisible] = useState(true);
   const [active, setActive] = useState(false);
   const [step, setStep] = useState('prompt');
-  const [questions, setQuestions] = useState([]);
+  const [questions, setQuestions] = useState(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [pointsEarned, setPointsEarned] = useState(0);
   const [answers, setAnswers] = useState({});
-  const [rating, setRating] = useState(0);
-  const [hoverRating, setHoverRating] = useState(0);
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    FeedbackService.getActiveQuestions().then(setQuestions).catch(() => {});
-    const t = setTimeout(() => setActive(true), 600);
-    return () => clearTimeout(t);
+  const loadQuestions = useCallback(async () => {
+    setLoadFailed(false);
+    try {
+      setQuestions(await FeedbackService.getActiveQuestions());
+    } catch {
+      setLoadFailed(true);
+    }
   }, []);
 
-  const hasRequired = questions
-    .filter(q => q.is_active !== false && q.is_required)
+  useEffect(() => {
+    loadQuestions();
+    const t = setTimeout(() => setActive(true), 600);
+    return () => clearTimeout(t);
+  }, [loadQuestions]);
+
+  const hasRequired = (questions || [])
+    .filter(q => q.is_required)
     .every(q => {
       if (q.question_type === 'text') return (answers[q.id] || '').trim().length > 0;
       if (q.question_type === 'checkbox') return (answers[q.id] || []).length > 0;
@@ -52,13 +94,13 @@ const FeedbackPopup = ({ videoId, onClose, onComplete }) => {
     setError('');
     try {
       const payload = {
-        video: videoId || null,
-        responses: { ...answers, comment, rating },
-        rating: rating || null,
+        video: videoId,
+        responses: { ...answers, comment },
         is_anonymous: false,
         source: 'post_analysis',
       };
-      await FeedbackService.submitFeedback(payload);
+      const result = await FeedbackService.submitFeedback(payload);
+      setPointsEarned(result?.points_awarded || 0);
       setDone(true);
       setTimeout(() => {
         setVisible(false);
@@ -69,6 +111,7 @@ const FeedbackPopup = ({ videoId, onClose, onComplete }) => {
       }, 1500);
     } catch (err) {
       setError(err.message || 'Failed to submit.');
+      if (err.status === 400) loadQuestions();
     } finally {
       setSubmitting(false);
     }
@@ -112,7 +155,7 @@ const FeedbackPopup = ({ videoId, onClose, onComplete }) => {
                     <ThumbsUp size={32} className="text-green-400" />
                   </div>
                   <h3 className="text-white text-lg font-semibold mb-1">Feedback Submitted!</h3>
-                  <p className="text-gray-300 text-sm">Thank you for rating this ad. You earned 3 points!</p>
+                  <p className="text-gray-300 text-sm">Thank you for rating this ad.{pointsEarned > 0 && ` You earned ${pointsEarned} points!`}</p>
                 </div>
               ) : step === 'prompt' ? (
                 <div className="text-center py-4">
@@ -141,41 +184,32 @@ const FeedbackPopup = ({ videoId, onClose, onComplete }) => {
                     </button>
                   </div>
                 </div>
+              ) : !questions ? (
+                <div className="text-center py-6">
+                  <p className="text-gray-300 text-sm mb-4">
+                    {loadFailed ? 'The questions could not be loaded.' : 'Loading questions...'}
+                  </p>
+                  {loadFailed && (
+                    <button
+                      onClick={loadQuestions}
+                      className="px-5 py-2.5 bg-brand-600 hover:bg-brand-500 text-white rounded-xl text-sm font-medium transition-colors"
+                    >
+                      Try again
+                    </button>
+                  )}
+                </div>
               ) : (
                 <div className="space-y-5 max-h-[65vh] overflow-y-auto pr-1 scrollbar-custom">
                   <h3 className="text-white font-semibold">Rate This Advertisement</h3>
 
-                  {questions
-                    .filter(q => q.is_active !== false)
-                    .map(q => (
+                  {questions.map(q => (
                       <div key={q.id}>
                         <p className="text-sm text-gray-200 mb-2">
                           {q.question_text}
                           {q.is_required && <span className="text-red-400 ml-1">*</span>}
                         </p>
                         {q.question_type === 'star_rating' || q.question_type === 'emoji_rating' ? (
-                          <div className="flex gap-1">
-                            {[1, 2, 3, 4, 5].map(n => (
-                              <button
-                                key={n}
-                                onClick={() => { setRating(n); handleAnswer(q.id, n); }}
-                                onMouseEnter={() => setHoverRating(n)}
-                                onMouseLeave={() => setHoverRating(0)}
-                                className={`p-1 transition-transform ${
-                                  (hoverRating || rating) >= n ? 'scale-110' : ''
-                                }`}
-                              >
-                                <Star
-                                  size={28}
-                                  className={`${
-                                    n <= (hoverRating || rating)
-                                      ? 'fill-yellow-400 text-yellow-400'
-                                      : 'text-gray-500'
-                                  } transition-colors`}
-                                />
-                              </button>
-                            ))}
-                          </div>
+                          <StarRating value={answers[q.id]} onChange={(n) => handleAnswer(q.id, n)} />
                         ) : q.question_type === 'multiple_choice' ? (
                           <div className="space-y-1.5">
                             {q.options.map(opt => (
@@ -234,6 +268,7 @@ const FeedbackPopup = ({ videoId, onClose, onComplete }) => {
                             onChange={e => handleAnswer(q.id, e.target.value)}
                             placeholder="Your thoughts on this ad..."
                             rows={3}
+                            maxLength={2000}
                             className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-brand-500 resize-none"
                           />
                         ) : null}
@@ -247,6 +282,7 @@ const FeedbackPopup = ({ videoId, onClose, onComplete }) => {
                       onChange={e => setComment(e.target.value)}
                       placeholder="Tell us what you liked or disliked about this ad..."
                       rows={2}
+                      maxLength={2000}
                       className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-brand-500 resize-none"
                     />
                   </div>
@@ -258,7 +294,7 @@ const FeedbackPopup = ({ videoId, onClose, onComplete }) => {
                   <div className="flex gap-3 pt-2">
                     <button
                       onClick={handleSubmit}
-                      disabled={submitting || (questions.length > 0 && !hasRequired)}
+                      disabled={submitting || !hasRequired}
                       className="flex-1 py-2.5 bg-brand-600 hover:bg-brand-500 disabled:opacity-50 text-white rounded-xl text-sm font-medium transition-colors"
                     >
                       {submitting ? 'Submitting...' : 'Submit Feedback'}
@@ -279,6 +315,12 @@ const FeedbackPopup = ({ videoId, onClose, onComplete }) => {
       )}
     </AnimatePresence>
   );
+};
+
+FeedbackPopup.propTypes = {
+  videoId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
+  onClose: PropTypes.func.isRequired,
+  onComplete: PropTypes.func,
 };
 
 export default FeedbackPopup;

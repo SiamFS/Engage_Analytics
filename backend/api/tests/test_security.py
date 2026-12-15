@@ -6,7 +6,7 @@ from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from api.models import User, Video
+from api.models import User, Video, WebcamRecording
 from backend.authentication import FirebaseAuthentication
 
 HOST = "https://s3.eu-central-003.backblazeb2.com"
@@ -65,6 +65,30 @@ class TestFileTakeover:
             for name in ("v1", "v2")
         }
         assert len(paths) == 2
+
+
+class TestRecordingPrivacy:
+    def test_only_admins_get_face_videos(self, video):
+        for name in ("v1", "v2", "v3"):
+            WebcamRecording.objects.create(
+                video=video, recorder=make_user("user", name), filename=name, upload_status="completed",
+                recording_url=f"{HOST}/w/{name}", thumbnail_url=f"{HOST}/t/{name}.jpg",
+            )
+        url = f"/api/video/{video.id}/emotion/recordings/"
+        private = {"recording_url", "thumbnail_url", "viewer_id"}
+        assert all(not private & set(row) for row in as_user(video.uploader).get(url).json())
+        admin = as_user(make_user("admin", "adm"))
+        assert all(private <= set(row) for row in admin.get(url).json())
+        pages = [[row["filename"] for row in admin.get(f"{url}?limit=2&offset={o}").json()] for o in (0, 2, 4)]
+        assert pages == [["v3", "v2"], ["v1"], []]
+
+
+class TestFeed:
+    def test_feed_is_sent_in_pages(self, video):
+        for title in "ABCD":
+            Video.objects.create(title=title, uploader=video.uploader, visibility="public", video_url="https://x.test/v")
+        pages = [[v["title"] for v in as_user().get(f"/api/video-feed/?limit=2&offset={o}").json()] for o in (0, 2, 4)]
+        assert pages == [["D", "C"], ["B", "A"], ["V"]]
 
 
 class TestAccounts:

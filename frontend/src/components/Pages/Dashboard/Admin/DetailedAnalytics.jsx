@@ -6,7 +6,7 @@ import {
   PieChart, Pie, Cell, Tooltip as RTooltip, Legend,
   LineChart, Line, XAxis, YAxis, CartesianGrid
 } from 'recharts';
-import VideoService from '../../../../utils/VideoService';
+import VideoService, { RECORDINGS_PAGE_SIZE } from '../../../../utils/VideoService';
 import { AuthContext } from '../../../../contexts/AuthProvider/AuthProvider';
 
 const EMOTIONS = [
@@ -31,6 +31,8 @@ const DetailedAnalytics = () => {
   const [selectedVideoId, setSelectedVideoId] = useState(null);
   const [summary, setSummary] = useState(null);
   const [recordings, setRecordings] = useState([]);
+  const [hasMoreRecordings, setHasMoreRecordings] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [runStatus, setRunStatus] = useState(null);
   const [isRunning, setIsRunning] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -56,6 +58,8 @@ const DetailedAnalytics = () => {
 
   const pollTimerRef = useRef(null);
   const mountedRef = useRef(true);
+  const selectedVideoIdRef = useRef(null);
+  selectedVideoIdRef.current = selectedVideoId;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -106,6 +110,7 @@ const DetailedAnalytics = () => {
       if (!mountedRef.current) return;
       setSummary(summaryData);
       setRecordings(recordingsData);
+      setHasMoreRecordings(recordingsData.length === RECORDINGS_PAGE_SIZE);
     } catch (err) {
       console.error('Error loading emotion analytics:', err);
       if (!mountedRef.current) return;
@@ -114,6 +119,25 @@ const DetailedAnalytics = () => {
       if (mountedRef.current) {
         setLoading(false);
       }
+    }
+  };
+
+  const loadMoreRecordings = async () => {
+    const videoId = selectedVideoId;
+    setLoadingMore(true);
+    try {
+      const more = await VideoService.getVideoEmotionRecordings(videoId, recordings.length);
+      if (!mountedRef.current || selectedVideoIdRef.current !== videoId) return;
+      setRecordings(prev => {
+        const known = new Set(prev.map(r => r.recording_id));
+        return [...prev, ...more.filter(r => !known.has(r.recording_id))];
+      });
+      setHasMoreRecordings(more.length === RECORDINGS_PAGE_SIZE);
+    } catch (err) {
+      console.error('Error loading more recordings:', err);
+      if (mountedRef.current) setError(err.message || 'Failed to load more recordings');
+    } finally {
+      if (mountedRef.current) setLoadingMore(false);
     }
   };
 
@@ -366,7 +390,7 @@ const DetailedAnalytics = () => {
             <h3 className="text-lg font-medium text-white mb-4 flex items-center">
               <UserRound size={18} className="mr-2" /> Per-Person Breakdown
               <span className="ml-2 text-sm text-gray-400 font-normal">
-                ({recordings.length} recordings)
+                ({summary?.total_recordings ?? recordings.length} recordings)
               </span>
             </h3>
             {recordings.length === 0 ? (
@@ -507,6 +531,11 @@ const DetailedAnalytics = () => {
                   })}
                 </Table.Body>
               </Table>
+            )}
+            {hasMoreRecordings && (
+              <Button color="gray" size="sm" onClick={loadMoreRecordings} disabled={loadingMore} className="mx-auto mt-4">
+                {loadingMore ? 'Loading...' : 'Load more'}
+              </Button>
             )}
           </Card>
         </div>

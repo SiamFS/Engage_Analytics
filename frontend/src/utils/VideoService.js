@@ -1,6 +1,10 @@
 import ApiService from './ApiService';
 import { sendPart } from './multipartUpload';
 
+const FEED_PAGE_SIZE = 100;
+const MAX_FEED_PAGES = 10;
+export const RECORDINGS_PAGE_SIZE = 20;
+
 /**
  * Service for managing video-related operations
  */
@@ -63,7 +67,7 @@ class VideoService {
     
     console.log('Fetching public video feed...');
     
-    this._cache.inProgress.videoFeed = ApiService.get('video-feed/');
+    this._cache.inProgress.videoFeed = this._fetchAllFeedPages();
     try {
       const response = await this._cache.inProgress.videoFeed;
       const videos = Array.isArray(response) ? response : [];
@@ -79,6 +83,17 @@ class VideoService {
     } finally {
       delete this._cache.inProgress.videoFeed;
     }
+  }
+
+  static async _fetchAllFeedPages() {
+    const videos = new Map();
+    for (let page = 0; page < MAX_FEED_PAGES; page += 1) {
+      const response = await ApiService.get(`video-feed/?limit=${FEED_PAGE_SIZE}&offset=${page * FEED_PAGE_SIZE}`);
+      const batch = Array.isArray(response) ? response : [];
+      batch.forEach((video) => videos.set(video.id, video));
+      if (batch.length < FEED_PAGE_SIZE) break;
+    }
+    return [...videos.values()];
   }
 
   /**
@@ -688,13 +703,16 @@ class VideoService {
   /**
    * Get per-recording emotion breakdowns for a video (owner/admin drill-down)
    * @param {string|number} videoId - ID of the video
-   * @returns {Array} Per-recording emotion data
+   * @param {number} offset - How many recordings to skip
+   * @returns {Array} Per-recording emotion data, RECORDINGS_PAGE_SIZE at most
    */
-  static async getVideoEmotionRecordings(videoId) {
+  static async getVideoEmotionRecordings(videoId, offset = 0) {
     if (!videoId) {
       throw new Error('Video ID is required to fetch emotion recordings');
     }
-    const response = await ApiService.get(`video/${videoId}/emotion/recordings/`);
+    const response = await ApiService.get(
+      `video/${videoId}/emotion/recordings/?limit=${RECORDINGS_PAGE_SIZE}&offset=${offset}`
+    );
     return Array.isArray(response) ? response : [];
   }
 

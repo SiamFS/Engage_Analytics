@@ -137,7 +137,9 @@ class VideoFeedView(generics.ListAPIView):
     def get_queryset(self):
         limit = safe_int_param(self.request, "limit", 50, 1, 100)
         offset = safe_int_param(self.request, "offset", 0, 0)
-        return CacheService.cached_feed(limit, offset, lambda: Video._public_available_qs())
+        return CacheService.cached_feed(
+            limit, offset, lambda: Video._public_available_qs().order_by("-upload_date", "-id")
+        )
 
 
 class VideoDetailView(generics.RetrieveAPIView):
@@ -803,13 +805,15 @@ class VideoEmotionRecordingsView(generics.GenericAPIView):
         video = get_object_or_404(Video, id=video_id)
         self.check_object_permissions(request, video)
 
-        reveal_viewer = request.user.role == "admin"
+        is_admin = request.user.role == "admin"
+        limit = safe_int_param(request, "limit", 20, 1, 100)
+        offset = safe_int_param(request, "offset", 0, 0)
 
         recordings = WebcamRecording.objects.filter(
             video=video
         ).prefetch_related(
             Prefetch("emotion_frames", queryset=EmotionFrame.objects.order_by("t_seconds"))
-        ).order_by("-recording_date")
+        ).order_by("-recording_date", "-id")[offset:offset + limit]
 
         data = []
         for recording in recordings:
@@ -818,13 +822,13 @@ class VideoEmotionRecordingsView(generics.GenericAPIView):
             entry = {
                 "recording_id": recording.id,
                 "filename": recording.filename,
-                "recording_url": StorageService.recording_view_url(recording.recording_url),
-                "thumbnail_url": StorageService.recording_view_url(recording.thumbnail_url),
                 "analysis_status": recording.analysis_status,
                 "upload_status": recording.upload_status,
                 "analysis_error": recording.analysis_error,
             }
-            if reveal_viewer:
+            if is_admin:
+                entry["recording_url"] = StorageService.recording_view_url(recording.recording_url)
+                entry["thumbnail_url"] = StorageService.recording_view_url(recording.thumbnail_url)
                 entry["viewer_id"] = recording.recorder_id
 
             if frames:
