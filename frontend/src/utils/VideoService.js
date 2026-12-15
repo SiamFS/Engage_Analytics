@@ -387,12 +387,14 @@ class VideoService {
 
   /**
    * Get user's webcam recordings
+   * @param {string|number|null} videoId - Only recordings of this video
    * @returns {Array} User's webcam recordings
    */
-  static async getUserWebcamRecordings() {
+  static async getUserWebcamRecordings(videoId = null) {
     try {
       console.log('Fetching user webcam recordings...');
-      const response = await ApiService.get('webcam-recordings/');
+      const query = videoId ? `?video=${videoId}` : '';
+      const response = await ApiService.get(`webcam-recordings/${query}`);
       console.log(`Fetched ${response?.length || 0} webcam recordings.`);
       
       return Array.isArray(response) ? response : [];
@@ -634,9 +636,10 @@ class VideoService {
    * Mark a webcam recording's blob upload as completed on the backend
    * @param {string|number} videoId - ID of the video
    * @param {string|number} recordingId - ID of the webcam recording
+   * @param {Array} timeMap - Pairs of [recording second, ad second]
    * @returns {Object} Completion result
    */
-  static async markWebcamUploadComplete(videoId, recordingId) {
+  static async markWebcamUploadComplete(videoId, recordingId, timeMap = []) {
     if (!videoId || !recordingId) {
       throw new Error('Video ID and recording ID are required to mark upload complete');
     }
@@ -645,7 +648,7 @@ class VideoService {
       console.log(`Marking webcam upload complete for recording ${recordingId} (video ${videoId})`);
       return await ApiService.patch(
         `videos/${videoId}/webcam-upload/${recordingId}/complete/`,
-        {}
+        { time_map: timeMap }
       );
     } catch (error) {
       console.error('Error marking webcam upload complete:', error);

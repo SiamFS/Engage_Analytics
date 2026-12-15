@@ -540,6 +540,7 @@ const VideoDetail = () => {
               <span className="text-xs font-medium hidden sm:inline">Back</span>
             </button>
             <VideoPlayer 
+              key={video.id}
               videoUrl={video.video_url}
               thumbnailUrl={video.thumbnail_url}
               title={video.title}

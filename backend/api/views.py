@@ -64,7 +64,7 @@ from api.services import (
     EmotionAnalysisService,
     AnalysisDispatchService,
 )
-from api.utils import safe_int_param
+from api.utils import optional_int_param, safe_int_param
 from api.permissions import IsAdmin, IsCompanyOrAdmin, IsCompanyOrAdminOrOwner
 from api.services.cache_service import CacheService
 from api.services.upload_request_service import UploadRequestService
@@ -911,9 +911,11 @@ class UserWebcamRecordingsView(generics.ListAPIView):
     serializer_class = WebcamRecordingSerializer
 
     def get_queryset(self):
-        return WebcamRecording.objects.filter(
+        recordings = WebcamRecording.objects.filter(
             recorder=self.request.user
         ).select_related("video", "recorder", "video__uploader").order_by("-recording_date")
+        video_id = optional_int_param(self.request, "video")
+        return recordings.filter(video_id=video_id) if video_id else recordings
 
 
 class UserProfileView(APIView):

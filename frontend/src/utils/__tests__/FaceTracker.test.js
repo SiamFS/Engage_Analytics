@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.mock('@mediapipe/tasks-vision', () => ({
   FaceLandmarker: {
@@ -12,7 +12,9 @@ vi.mock('@mediapipe/tasks-vision', () => ({
   },
 }));
 
-import { FaceTracker } from '../FaceTracker';
+import { FaceLandmarker } from '@mediapipe/tasks-vision';
+import { FaceTracker, VISION_VERSION } from '../FaceTracker';
+import packageJson from '../../../package.json';
 
 function createMockBlendshapes(leftBlink = 0, rightBlink = 0) {
   return [{
@@ -46,7 +48,6 @@ describe('FaceTracker', () => {
 
   beforeEach(() => {
     tracker = new FaceTracker({
-      eyeOpenThreshold: 0.05,
       requiredConfidence: 0.5,
     });
   });
@@ -122,10 +123,78 @@ describe('FaceTracker', () => {
       expect(processed.headCentered).toBe(true);
     });
 
-    it('detects eye open with one eye closed threshold', () => {
-      const result = createMockResult({ leftBlink: 0, rightBlink: 0.98 });
-      const processed = tracker._processResult(result, 10000);
-      expect(processed.eyesOpen).toBe(false);
+    it.each([
+      [0, 0.98, true],
+      [0.6, 0.6, true],
+      [0.75, 0.75, false],
+    ])('reads blink %f / %f as eyes open: %s', (leftBlink, rightBlink, expected) => {
+      const processed = tracker._processResult(createMockResult({ leftBlink, rightBlink }), 10000);
+      expect(processed.eyesOpen).toBe(expected);
+    });
+  });
+
+  describe('setup', () => {
+    it('loads the same version from the CDN as the installed package', () => {
+      expect(packageJson.dependencies['@mediapipe/tasks-vision']).toBe(VISION_VERSION);
+    });
+
+    it('falls back to the processor when the graphics card fails', async () => {
+      tracker._checkWebGL = () => true;
+      FaceLandmarker.createFromOptions.mockClear();
+      FaceLandmarker.createFromOptions.mockRejectedValueOnce(new Error('no gpu'));
+      expect(await tracker.init()).toBe(true);
+      const delegates = FaceLandmarker.createFromOptions.mock.calls.map(([, o]) => o.baseOptions.delegate);
+      expect(delegates).toEqual(['GPU', 'CPU']);
+    });
+
+    it('closes the model when the page was left while it loaded', async () => {
+      const close = vi.fn();
+      FaceLandmarker.createFromOptions.mockResolvedValueOnce({ close });
+      const loading = tracker.init();
+      tracker.destroy();
+      expect(await loading).toBe(false);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(tracker.isReady).toBe(false);
+    });
+  });
+
+  describe('checking', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const run = (detectForVideo) => {
+      const onResult = vi.fn();
+      const onFailure = vi.fn();
+      tracker.faceLandmarker = { detectForVideo, close: vi.fn() };
+      tracker.start({ readyState: 4 }, onResult, onFailure);
+      return { onResult, onFailure };
+    };
+
+    it('checks about seven times a second', () => {
+      const { onResult } = run(() => createMockResult());
+      vi.advanceTimersByTime(3000);
+      expect(onResult.mock.calls.length).toBe(21);
+      tracker.stop();
+      vi.advanceTimersByTime(3000);
+      expect(onResult.mock.calls.length).toBe(21);
+    });
+
+    it('survives single errors', () => {
+      let count = 0;
+      const { onResult, onFailure } = run(() => {
+        count += 1;
+        if (count % 2) throw new Error('hiccup');
+        return createMockResult();
+      });
+      vi.advanceTimersByTime(3000);
+      expect(onResult.mock.calls.length).toBeGreaterThan(5);
+      expect(onFailure).not.toHaveBeenCalled();
+    });
+
+    it('reports failure once when detection is broken', () => {
+      const { onFailure } = run(() => { throw new Error('context lost'); });
+      vi.advanceTimersByTime(10000);
+      expect(onFailure).toHaveBeenCalledTimes(1);
     });
   });
 

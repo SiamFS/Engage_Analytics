@@ -132,6 +132,15 @@ class TestRecordingPoints:
         assert response.status_code == 403
         assert not WebcamRecording.objects.exists()
 
+    def test_own_recordings_can_be_listed_per_ad(self, video, viewer, owner):
+        other = Video.objects.create(title="B", uploader=owner, visibility="public", video_url=f"{HOST}/v/b")
+        mine = record(video, viewer)
+        record(other, viewer)
+        client = as_user(viewer)
+        assert [r["id"] for r in client.get(f"/api/webcam-recordings/?video={video.id}").json()] == [mine.id]
+        assert len(client.get("/api/webcam-recordings/").json()) == 2
+        assert client.get("/api/webcam-recordings/?video=abc").status_code == 400
+
     def test_time_map_is_saved(self, video, viewer):
         recording = record(video, viewer)
         assert complete(recording, viewer, time_map=[[0, 0], [10, 25.5]]).status_code == 200
