@@ -21,6 +21,7 @@ from api.serializers import (
     VideoFeedSerializer,
     WebcamRecordingSerializer,
     AdminPointsSerializer,
+    point_value,
     UserManagementSerializer,
     UserCreateSerializer,
     UploadRequestListSerializer,
@@ -283,7 +284,7 @@ class AdminPointsView(generics.GenericAPIView):
             "total": total,
             "total_users": total,
             "total_points": total_points,
-            "total_points_value": total_points * ViewerProfile.POINTS_VALUE_RATE,
+            "total_points_value": total_points * point_value(serializer.context),
         })
 
 

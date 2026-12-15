@@ -11,6 +11,11 @@ on:
         description: "Set by the app, leave empty"
         required: false
         default: ""
+  workflow_call:
+    inputs:
+      trigger:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -99,8 +104,9 @@ jobs:
         env:
           VIDEO_ID: ${{ inputs.video_id }}
           RUN_LOG_ID: ${{ inputs.run_log_id }}
+          TRIGGER: ${{ inputs.trigger || 'manual' }}
         run: |
-          args=(--trigger manual)
+          args=(--trigger "$TRIGGER")
           if [ -n "$VIDEO_ID" ]; then args+=(--video-id "$VIDEO_ID"); fi
           if [ -n "$RUN_LOG_ID" ]; then args+=(--run-log-id "$RUN_LOG_ID"); fi
           python manage.py run_emotion_analysis "${args[@]}"

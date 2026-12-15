@@ -1,0 +1,15 @@
+name: Emotion analysis (daily)
+
+on:
+  schedule:
+    - cron: "10 6 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  daily:
+    uses: ./.github/workflows/emotion-analysis.yml
+    with:
+      trigger: cron
+    secrets: inherit

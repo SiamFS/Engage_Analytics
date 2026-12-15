@@ -5,6 +5,7 @@ from django.conf import settings
 
 from rest_framework import serializers
 from api.models import (
+    SiteSettings,
     ViewerProfile,
     User,
     CompanyProfile,
@@ -268,6 +269,12 @@ class VideoShareSerializer(serializers.ModelSerializer):
         return f"{frontend_url}/video/{obj.share_token}"
 
 
+def point_value(context) -> int:
+    if "point_value" not in context:
+        context["point_value"] = SiteSettings.load().point_value
+    return context["point_value"]
+
+
 class UserPointsSerializer(serializers.ModelSerializer):
     points_value = serializers.SerializerMethodField()
     conversion_rate = serializers.SerializerMethodField()
@@ -284,10 +291,10 @@ class UserPointsSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_points_value(self, obj):
-        return obj.calculate_points_value()
+        return obj.calculate_points_value(point_value(self.context))
 
     def get_conversion_rate(self, obj):
-        return 10
+        return point_value(self.context)
 
 
 class AdminPointsSerializer(serializers.ModelSerializer):
@@ -308,10 +315,10 @@ class AdminPointsSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_points_value(self, obj):
-        return obj.calculate_points_value()
+        return obj.calculate_points_value(point_value(self.context))
 
     def get_conversion_rate(self, obj):
-        return 10
+        return point_value(self.context)
 
 
 class WebcamRecordingSerializer(serializers.ModelSerializer):
@@ -708,3 +715,35 @@ class UploadRequestActionSerializer(serializers.Serializer):
     comment = serializers.CharField(required=False, allow_blank=True, default="")
     rejection_reason = serializers.CharField(required=False, allow_blank=True, default="")
     suggestions = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class PublicSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SiteSettings
+        fields = [
+            "recording_points",
+            "survey_points",
+            "point_value",
+            "recording_enabled",
+            "require_full_watch",
+            "survey_enabled",
+            "max_devices",
+        ]
+        read_only_fields = fields
+
+
+class SiteSettingsSerializer(serializers.ModelSerializer):
+    updated_by = serializers.EmailField(source="updated_by.email", read_only=True, default=None)
+
+    class Meta:
+        model = SiteSettings
+        fields = [
+            *PublicSettingsSerializer.Meta.fields,
+            "frames_per_second",
+            "max_frames",
+            "min_confidence",
+            "notification_days",
+            "updated_at",
+            "updated_by",
+        ]
+        read_only_fields = ["updated_at", "updated_by"]

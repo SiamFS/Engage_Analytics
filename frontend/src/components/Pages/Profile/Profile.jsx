@@ -467,7 +467,7 @@ const useProfileData = (user) => {
   };
 };
 
-const useProfileActions = (user, formState, setLastUpdateTime, showToast, resetDataFetchFlag) => {
+const useProfileActions = (user, formState, setLastUpdateTime, showToast, resetDataFetchFlag, fetchUserData) => {
   const [loading, setLoading] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   
@@ -678,7 +678,7 @@ const Profile = () => {
     handleSaveProfile,
     canEditProfile,
     getTimeUntilNextUpdate
-  } = useProfileActions(user, formState, setLastUpdateTime, showToast, resetDataFetchFlag);
+  } = useProfileActions(user, formState, setLastUpdateTime, showToast, resetDataFetchFlag, fetchUserData);
   
   const {
     showPhotoOptions,

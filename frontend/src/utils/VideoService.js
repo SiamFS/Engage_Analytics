@@ -85,6 +85,11 @@ class VideoService {
     }
   }
 
+  static async getMyVideos() {
+    const videos = await ApiService.get('user/videos/');
+    return Array.isArray(videos) ? videos : [];
+  }
+
   static async _fetchAllFeedPages() {
     const videos = new Map();
     for (let page = 0; page < MAX_FEED_PAGES; page += 1) {
@@ -191,28 +196,6 @@ class VideoService {
     } catch (error) {
       console.error(`Error searching for video with filename ${filename}:`, error);
       return [];
-    }
-  }
-
-  /**
-   * Get videos uploaded by a specific user
-   * @param {string} userEmail - Email of the user
-   * @returns {Array} User's videos
-   */
-  static async getMyVideos(userEmail) {
-    if (!userEmail) {
-      console.error("getMyVideos requires a userEmail.");
-      throw new Error("User email is required.");
-    }
-
-    try {
-      console.log(`Fetching videos for user: ${userEmail}`);
-      const response = await ApiService.get(`user-videos/${userEmail}/`);
-      console.log(`Fetched ${response?.length || 0} videos for user: ${userEmail}`);
-      return Array.isArray(response) ? response : [];
-    } catch (error) {
-      console.error(`Error fetching videos for user ${userEmail}:`, error);
-      throw error;
     }
   }
 

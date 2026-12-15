@@ -36,7 +36,7 @@ class TestPointsService:
         initial_points = viewer_profile.points
         initial_earned = viewer_profile.points_earned
         
-        profile, points_awarded = PointsService.award_points_for_webcam_upload(test_user)
+        profile, points_awarded = PointsService.award_points_for_webcam_upload(test_user, 5)
         
         assert points_awarded == 5
         assert profile.points == initial_points + 5
@@ -51,7 +51,7 @@ class TestPointsService:
         # Ensure no profile exists
         ViewerProfile.objects.filter(user=test_user).delete()
         
-        profile, points_awarded = PointsService.award_points_for_webcam_upload(test_user)
+        profile, points_awarded = PointsService.award_points_for_webcam_upload(test_user, 5)
         
         assert points_awarded == 5
         assert profile.points == 5
@@ -93,7 +93,7 @@ class TestPointsService:
         # Attempt to award points - should fail
         with pytest.raises(Exception):
             with transaction.atomic():
-                PointsService.award_points_for_webcam_upload(test_user)
+                PointsService.award_points_for_webcam_upload(test_user, 5)
         
         # Verify no points were added (transaction should have rolled back)
         viewer_profile.refresh_from_db()

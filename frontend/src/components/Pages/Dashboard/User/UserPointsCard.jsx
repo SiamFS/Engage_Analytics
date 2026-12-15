@@ -3,8 +3,10 @@ import { Card, Badge, Spinner, Alert } from 'flowbite-react';
 import { DollarSign, Award, History } from 'lucide-react';
 import PropTypes from 'prop-types';
 import ApiService from '../../../../utils/ApiService';
+import { useSiteSettings } from '../../../../utils/siteSettings';
 
 const UserPointsCard = ({ compact = false }) => {
+  const { recording_points: recordingPoints, survey_points: surveyPoints } = useSiteSettings();
   const [pointsData, setPointsData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -93,7 +95,7 @@ const UserPointsCard = ({ compact = false }) => {
         </h4>
         <div className="bg-surface-600 rounded-lg p-3 md:p-4 text-center">
           <p className="text-xs md:text-sm text-gray-400">
-            Complete video evaluations to earn more points! Each evaluation is worth 10 points.
+            Webcam recording: {recordingPoints} points per ad. Ad rating: {surveyPoints} points per ad.
           </p>
         </div>
       </div>

@@ -5,6 +5,10 @@ import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, CameraOff } from 'lu
 import WebcamRecorder from './WebcamRecorder';
 import SeekBar from './SeekBar';
 import { PlaybackGate } from '../../../utils/playbackGate';
+import { useSiteSettings } from '../../../utils/siteSettings';
+import { WatchGuard } from '../../../utils/watchGuard';
+
+const SKIP_NOTICE_MS = 3000;
 
 const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded, onPlay, videoId, onUploadFlowDone }) => {
   const [isPlaying, setIsPlaying] = useState(false);
@@ -17,6 +21,13 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
   const [showControls, setShowControls] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [faceBlocked, setFaceBlocked] = useState(false);
+  const [isRecordingAd, setIsRecordingAd] = useState(false);
+  const [showSkipNotice, setShowSkipNotice] = useState(false);
+  const {
+    recording_enabled: isRecordingEnabled,
+    require_full_watch: requiresFullWatch,
+    isLoaded: areSettingsLoaded,
+  } = useSiteSettings();
 
   const videoRef = useRef(null);
   const videoContainerRef = useRef(null);
@@ -27,6 +38,7 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
   const faceBlockedRef = useRef(false);
   const playbackStartedRef = useRef(false);
   const [playbackGate] = useState(() => new PlaybackGate(() => videoRef.current));
+  const [watchGuard] = useState(() => new WatchGuard());
   const onEndedRef = useRef(onEnded);
   const onPlayRef = useRef(onPlay);
   const onUploadFlowDoneRef = useRef(onUploadFlowDone);
@@ -66,7 +78,18 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
     };
 
     const handleTimeUpdate = () => {
+      if (!videoElement.seeking) watchGuard.watched(videoElement.currentTime);
       setCurrentTime(videoElement.currentTime);
+    };
+
+    const handleSeeking = () => {
+      const target = videoElement.currentTime;
+      if (watchGuard.isAhead(target)) {
+        videoElement.currentTime = watchGuard.allowed(target);
+        setShowSkipNotice(true);
+      } else {
+        watchGuard.jumped(target);
+      }
     };
 
     const handleEnded = () => {
@@ -104,6 +127,7 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
     videoElement.addEventListener('canplay', handleCanPlay);
     videoElement.addEventListener('error', handleError);
     videoElement.addEventListener('timeupdate', handleTimeUpdate);
+    videoElement.addEventListener('seeking', handleSeeking);
     videoElement.addEventListener('ended', handleEnded);
     videoElement.addEventListener('play', handlePlay);
     videoElement.addEventListener('pause', handlePause);
@@ -124,6 +148,7 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
       videoElement.removeEventListener('canplay', handleCanPlay);
       videoElement.removeEventListener('error', handleError);
       videoElement.removeEventListener('timeupdate', handleTimeUpdate);
+      videoElement.removeEventListener('seeking', handleSeeking);
       videoElement.removeEventListener('ended', handleEnded);
       videoElement.removeEventListener('play', handlePlay);
       videoElement.removeEventListener('pause', handlePause);
@@ -138,7 +163,28 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
         clearTimeout(controlsTimerRef.current);
       }
     };
-  }, [videoUrl, autoPlay, playbackGate]);
+  }, [videoUrl, autoPlay, playbackGate, watchGuard]);
+
+  useEffect(() => {
+    watchGuard.reset();
+  }, [videoId, watchGuard]);
+
+  const blocksSkipping = isRecordingEnabled && requiresFullWatch && isRecordingAd;
+
+  useEffect(() => {
+    watchGuard.setActive(blocksSkipping);
+    const video = videoRef.current;
+    if (video && watchGuard.isAhead(video.currentTime)) {
+      video.currentTime = watchGuard.allowed(video.currentTime);
+      setShowSkipNotice(true);
+    }
+  }, [blocksSkipping, watchGuard]);
+
+  useEffect(() => {
+    if (!showSkipNotice) return undefined;
+    const timer = setTimeout(() => setShowSkipNotice(false), SKIP_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [showSkipNotice]);
 
   useEffect(() => {
     const handleBeforeUnload = (e) => {
@@ -204,8 +250,10 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
 
   const seekTo = (seconds) => {
     if (!videoRef.current) return;
-    videoRef.current.currentTime = seconds;
-    setCurrentTime(seconds);
+    const target = watchGuard.allowed(seconds);
+    if (target < seconds) setShowSkipNotice(true);
+    videoRef.current.currentTime = target;
+    setCurrentTime(target);
   };
 
   const keepControlsVisible = () => {
@@ -274,6 +322,8 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
     try {
       if (webcamRecorderRef.current?.stopAndUploadRecording) {
         await webcamRecorderRef.current.stopAndUploadRecording();
+      } else {
+        onUploadFlowDoneRef.current?.();
       }
     } catch (error) {
       console.error('Error processing recording on video completion:', error);
@@ -336,7 +386,7 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
         Your browser does not support the video tag.
       </video>
      
-      {videoId && (
+      {videoId && areSettingsLoaded && isRecordingEnabled && (
         <WebcamRecorder
           ref={webcamRecorderRef}
           isVideoPlaying={isPlaying}
@@ -347,6 +397,7 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
           onError={handleRecordingError}
           showControls={showControls}
           onFaceBlockedChange={handleFaceBlockedChange}
+          onRecordingAdChange={setIsRecordingAd}
           onUploadFlowDone={onUploadFlowDone}
         />
       )}
@@ -472,6 +523,15 @@ const VideoPlayer = ({ videoUrl, thumbnailUrl, title, autoPlay = false, onEnded,
           )}
         </button>
       </div>
+
+      {showSkipNotice && (
+        <div
+          className="absolute bottom-20 left-1/2 -translate-x-1/2 z-10 pointer-events-none rounded-lg bg-gray-900/90 px-3 py-2 text-xs text-white text-center shadow-lg max-w-[90%]"
+          role="status"
+        >
+          You can go back, but not skip ahead while recording.
+        </div>
+      )}
 
       {/* Face-blocked full overlay message */}
       {!isPlaying && !isLoading && !error && faceBlocked && (

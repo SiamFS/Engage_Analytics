@@ -26,6 +26,7 @@ const UserLikedVideo = lazyPage(() => import("../../components/Pages/Dashboard/U
 const RecordedVideos = lazyPage(() => import("../../components/Pages/Dashboard/Admin/RecordedVideos.jsx"));
 const DetailedAnalytics = lazyPage(() => import("../../components/Pages/Dashboard/Admin/DetailedAnalytics.jsx"));
 const PointsManagement = lazyPage(() => import("../../components/Pages/Dashboard/Admin/PointsManagement.jsx"));
+const SiteSettings = lazyPage(() => import("../../components/Pages/Dashboard/Admin/SiteSettings.jsx"));
 const AdminSurveyManagement = lazyPage(() => import("../../components/Pages/Dashboard/Admin/AdminSurveyManagement.jsx"));
 const UserFeedbackHistory = lazyPage(() => import("../../components/Pages/Dashboard/User/UserFeedbackHistory.jsx"));
 const NotificationCenter = lazyPage(() => import("../../components/Pages/Dashboard/NotificationCenter.jsx"));
@@ -127,6 +128,10 @@ const router = createBrowserRouter(
       {
         path: "points",
         element: <AdminRoute><PointsManagement /></AdminRoute>
+      },
+      {
+        path: "settings",
+        element: <AdminRoute><SiteSettings /></AdminRoute>
       },
       {
         path: "survey",

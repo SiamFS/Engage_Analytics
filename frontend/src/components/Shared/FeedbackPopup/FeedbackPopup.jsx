@@ -170,7 +170,7 @@ const FeedbackPopup = ({ videoId, points = 0, onClose, onComplete }) => {
                     <Star size={14} className="fill-yellow-400" />
                     {points > 0
                       ? `Earn ${points} points for sharing your feedback!`
-                      : 'This is your own ad, so it earns 0 points.'}
+                      : 'Rating this ad earns 0 points.'}
                   </p>
                   <div className="flex gap-3 justify-center">
                     <button

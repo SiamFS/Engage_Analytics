@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 
 class PointsService:
     @staticmethod
-    def award_points_for_webcam_upload(user, points=5):
+    def award_points_for_webcam_upload(user, points):
         """Awards points to a user for successfully uploading webcam data."""
         with transaction.atomic():
             profile, _ = ViewerProfile.objects.select_for_update().get_or_create(user=user)
@@ -25,7 +25,7 @@ class PointsService:
         return profile, points
 
     @staticmethod
-    def award_points_for_feedback(user, points=3):
+    def award_points_for_feedback(user, points):
         """Awards points to a user for submitting ad feedback."""
         with transaction.atomic():
             profile, _ = ViewerProfile.objects.select_for_update().get_or_create(user=user)

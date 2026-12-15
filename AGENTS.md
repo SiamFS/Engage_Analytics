@@ -39,7 +39,7 @@ Frontend:
   (sets `upload_status=completed`) — nothing auto-sets this.** The server first checks that the
   file is in storage (409 when missing). The body carries `time_map`: pairs of
   [recording second, ad second], so frames land on the right ad second after a pause or seek.
-- Points: a recording pays 5 once per viewer and ad, a survey pays 3 once. Never for the
+- Points: a recording pays once per viewer and ad, a survey pays once (amounts: see Site settings). Never for the
   uploader's own ad, never for a hidden ad. Show `points_awarded` from the response.
 - Face videos, thumbnails and viewer ids go to admins only; companies get charts.
 - Video uploads: `Video.upload_status` is `pending` until
@@ -53,9 +53,18 @@ Frontend:
 - Emotion analytics: `management/commands/run_emotion_analysis.py` (also callable
   from `POST /api/admin/run-emotion-analysis/`) downloads recordings, samples
   frames, crops faces (mediapipe), runs the ONNX model, stores
-  `EmotionFrame`, aggregates `VideoEmotionSummary`. It has no schedule: admin "Run now"
+  `EmotionFrame`, aggregates `VideoEmotionSummary`. The daily run is off by default: admin "Run now"
   dispatches `.github/workflows/emotion-analysis.yml` for the selected video
   (needs `GITHUB_ANALYSIS_TOKEN` on Render). See `docs/EMOTION_ANALYSIS.md`.
+
+## Site settings
+- One row, `SiteSettings.load()`: points, point value, webcam recording, survey, skip rule, device
+  limit, analysis values. Admins change them at `/dashboard/settings` (`/api/admin/settings/`).
+  Never hard-code these numbers; read them from the database without caching.
+- `GET /api/site-settings/` is public and has only what visitors may see. The frontend reads it with
+  `useSiteSettings()`.
+- `daily_analysis` is not in the database: the switch enables or disables
+  `.github/workflows/emotion-daily.yml` on GitHub.
 
 ## Conventions
 - Backend logic lives in `api/services/` (one class per domain); views are thin
@@ -77,11 +86,11 @@ Frontend:
 - Defined in `frontend/src/components/Shared/DashboardSideNavbar/DashboardSideNavbar.jsx`
   via `getNavItems(role)`. Three role branches: `admin`, `company`, `user`.
 - **Admin**: Dashboard, Upload Video, Manage Videos, User Management, Webcam
-  Recordings, Video Analytics.
+  Recordings, Video Analytics, Settings.
 - **Company**: Dashboard, Upload Video, Manage Videos, Video Analytics.
 - **User**: Dashboard, Watch History, Liked Videos, Video Analytics.
 - Analytics page at `/dashboard/detailed-analytics` is accessible to all roles
-  (viewer sees own emotion data; admin/company see aggregate).
+  (admins see all ads; everyone else only their own, from `GET /api/user/videos/`).
 - Add new items by pushing to the relevant array; import the icon from lucide-react.
 
 ## Download utilities
@@ -100,6 +109,8 @@ Frontend:
 - The component only connects tested modules in `frontend/src/utils/`: `recordingSession` (parts;
   a camera switch or unplug starts a new part), `adTimeline` (`time_map`), `recordingUpload`
   (sends parts, retries), `faceGate` (when to block) and `playbackGate` (pauses and resumes the ad).
+- While an ad is being recorded, `watchGuard` lets the viewer go back but not past the furthest
+  watched second. `VideoPlayer` also checks it on `seeking`, so media keys cannot skip.
 - `VISION_VERSION` in `FaceTracker.js` must match the exact `@mediapipe/tasks-vision` version.
 - Indicator auto-hides when video controls hide (`showControls` prop, controlled
   by VideoPlayer's 3s idle timer). Reappears on mouse move or when recording is

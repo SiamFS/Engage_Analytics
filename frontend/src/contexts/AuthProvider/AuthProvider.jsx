@@ -16,6 +16,7 @@ import {
 } from 'firebase/auth';
 import PropTypes from 'prop-types';
 import TokenService from '../../utils/TokenService';
+import { useSiteSettings } from '../../utils/siteSettings';
 import VideoService from '../../utils/VideoService';
 import ApiService from '../../utils/ApiService';
 
@@ -39,7 +40,7 @@ const addDeviceToApi = async (deviceId, deviceName) => {
     await ApiService.post('/user/devices/', { id: deviceId, name: deviceName });
   } catch (error) {
     if (error.message && error.message.includes('device limit')) {
-      const limitError = new Error('Maximum device limit reached (5). Please remove a device first.');
+      const limitError = new Error(error.message);
       limitError.code = 'MAX_DEVICES_REACHED';
       throw limitError;
     }
@@ -101,6 +102,7 @@ const checkPendingNavigations = (currentUser) => {
 };
 
 const AuthProvider = ({ children }) => {
+  const { max_devices: maxDevices } = useSiteSettings();
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [deviceError] = useState(null);
@@ -534,12 +536,12 @@ const AuthProvider = ({ children }) => {
     resetPassword,
     removeDevice,
     getUserDevices,
-    maxDevices: TokenService.maxDevices,
+    maxDevices,
     extendSession,
     checkSession,
     getGoogleAuthCache: safeGetGoogleAuthCache,
   }), [createUser, login, logout, signInWithGoogle, linkAccounts,
-      resetPassword, removeDevice, getUserDevices,
+      resetPassword, removeDevice, getUserDevices, maxDevices,
       extendSession, checkSession, safeGetGoogleAuthCache]);
 
   return (

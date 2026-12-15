@@ -83,7 +83,7 @@ const DetailedAnalytics = () => {
     try {
       const data = isAdmin
         ? await VideoService.adminGetAllVideos()
-        : await VideoService.getVideoFeed();
+        : await VideoService.getMyVideos();
       const list = Array.isArray(data) ? data : [];
       if (!mountedRef.current) return;
       setVideos(list);
@@ -320,7 +320,6 @@ const DetailedAnalytics = () => {
               </div>
             )}
             <ul className="list-disc list-inside text-sm space-y-1 ml-1">
-              <li>Automatic analysis is off. An admin starts it for each video.</li>
               {(!summary || summary.completed_recordings === 0) && (
                 <li>Ensure webcam recordings are fully uploaded (must show green checkmark after recording).</li>
               )}

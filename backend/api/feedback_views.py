@@ -6,7 +6,7 @@ from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from api.models import SurveyQuestion, FeedbackResponse, Video
+from api.models import SiteSettings, SurveyQuestion, FeedbackResponse, Video
 from api.serializers import (
     SurveyQuestionSerializer,
     FeedbackResponseSerializer,
@@ -94,6 +94,8 @@ class SubmitFeedbackView(generics.CreateAPIView):
         video = get_object_or_404(Video, id=data["video"])
         if not video.is_viewable_by(request.user):
             return Response({"error": "This video is not available."}, status=status.HTTP_403_FORBIDDEN)
+        if not SiteSettings.load().survey_enabled:
+            return Response({"error": "The survey is turned off."}, status=status.HTTP_403_FORBIDDEN)
 
         feedback, created, points = FeedbackService.submit(request.user, video, data)
         out = FeedbackResponseSerializer(feedback, context={"request": request})

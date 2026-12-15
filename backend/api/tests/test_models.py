@@ -194,12 +194,12 @@ class TestViewerProfileModel:
         )
         
         # Test points calculation (10 BDT per point)
-        assert profile.calculate_points_value() == 500
+        assert profile.calculate_points_value(10) == 500
         
         # Update points and test again
         profile.points = 75
         profile.save()
-        assert profile.calculate_points_value() == 750
+        assert profile.calculate_points_value(15) == 1125
 
 @pytest.mark.django_db
 class TestVideoModel:

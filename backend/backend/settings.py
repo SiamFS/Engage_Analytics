@@ -278,8 +278,6 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 EMOTION_MODEL_DIR = os.getenv('EMOTION_MODEL_DIR', str(BASE_DIR / '.emotion-model'))
 GITHUB_ANALYSIS_TOKEN = os.getenv('GITHUB_ANALYSIS_TOKEN')
 GITHUB_REPO = os.getenv('GITHUB_REPO', 'SiamFS/Engage_Analytics')
-ANALYSIS_FRAME_RATE = int(os.getenv('ANALYSIS_FRAME_RATE', '1'))
-ANALYSIS_MAX_FRAMES = int(os.getenv('ANALYSIS_MAX_FRAMES', '600'))
 
 
 # Logging configuration
