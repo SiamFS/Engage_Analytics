@@ -93,12 +93,12 @@ class TestRunNow:
         settings.GITHUB_REPO = "o/r"
 
     def test_starts_github_job_with_run_log(self, admin_client, recording):
-        with patch("api.services.analysis_dispatch_service.requests.post") as post:
+        with patch("api.services.analysis_dispatch_service.requests.request") as post:
             response = admin_client.post(self.url, {"video_id": recording.video_id}, format="json")
         assert response.status_code == 202
         log = AnalysisRunLog.objects.get()
         assert log.status == "running"
-        assert post.call_args.args[0] == (
+        assert post.call_args.args[1] == (
             "https://api.github.com/repos/o/r/actions/workflows/emotion-analysis.yml/dispatches"
         )
         assert post.call_args.kwargs["json"] == {
@@ -108,14 +108,14 @@ class TestRunNow:
 
     def test_second_click_does_not_start_another_job(self, admin_client):
         AnalysisRunLog.objects.create(trigger="manual", status="running")
-        with patch("api.services.analysis_dispatch_service.requests.post") as post:
+        with patch("api.services.analysis_dispatch_service.requests.request") as post:
             response = admin_client.post(self.url, {}, format="json")
         assert response.json()["status"] == "already_running"
         post.assert_not_called()
 
     def test_github_error_is_reported(self, admin_client):
         with patch(
-            "api.services.analysis_dispatch_service.requests.post", side_effect=requests.ConnectionError("x")
+            "api.services.analysis_dispatch_service.requests.request", side_effect=requests.ConnectionError("x")
         ):
             response = admin_client.post(self.url, {}, format="json")
         assert response.status_code == 502

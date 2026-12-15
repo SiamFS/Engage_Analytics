@@ -1,13 +1,10 @@
 # Emotion analysis job
 
-`.github/workflows/emotion-analysis.yml` runs `manage.py run_emotion_analysis` on GitHub Actions. There is no daily schedule: it starts only from the "Run analysis now" button or the repository's Actions tab. It first updates expired videos (`check_video_privacy`). Then it downloads new recordings from B2, makes their preview pictures, runs the open-source model on the GitHub machine, and writes the results to the production database. No Hugging Face account, token or credits are used.
+`.github/workflows/emotion-analysis.yml` runs `manage.py run_emotion_analysis` on GitHub Actions. It starts from the "Run analysis now" button or the repository's Actions tab. It first updates expired videos (`check_video_privacy`). Then it downloads new recordings from B2, makes their preview pictures, runs the open-source model on the GitHub machine, and writes the results to the production database. No Hugging Face account, token or credits are used.
 
-To bring the daily run back, add this above `workflow_dispatch` in the workflow file (06:10 UTC is 12:10 in Bangladesh):
+The daily run is a second file, `.github/workflows/emotion-daily.yml` (06:10 UTC, 12:10 in Bangladesh). It only calls the first file. An admin turns it on or off under **Settings > Automatic jobs**; the switch enables or disables that workflow on GitHub, so GitHub's Actions tab always shows the same state. GitHub enables a new schedule by itself, so after the first merge it has to be turned off once.
 
-```yaml
-  schedule:
-    - cron: "10 6 * * *"
-```
+Pictures per second, the most pictures per recording and how sure the model must be are also on the Settings page. They are read from the database during each run.
 
 ## The model
 

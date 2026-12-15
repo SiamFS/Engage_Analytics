@@ -7,6 +7,7 @@ from api.views import (
     VideoUploadCompleteView,
     VideoUploadAbortView,
     VideoFeedView,
+    MyVideosView,
     VideoDetailView,
     RecordVideoViewAPI,
     ToggleVideoLikeAPI,
@@ -40,6 +41,7 @@ from api.views import (
     UploadRequestCancelView,
     CompanyAnalyticsView,
 )
+from api.settings_views import AdminSettingsView, PublicSettingsView
 from api.admin_views import (
     UserSearchView,
     PromoteToAdminView,
@@ -91,6 +93,7 @@ urlpatterns = [
     path(
         "video/<str:video_identifier>/", VideoDetailView.as_view(), name="video-detail"
     ),
+    path("user/videos/", MyVideosView.as_view(), name="my-videos"),
     path("search/videos/", VideoSearchView.as_view(), name="search-videos"),
     # Video upload steps
     path("videos/<int:video_id>/upload/start/", VideoUploadStartView.as_view(), name="video-upload-start"),
@@ -267,6 +270,8 @@ urlpatterns = [
     # Health check
     path("health/", HealthCheckView.as_view(), name="health-check"),
     path("ping/", PingView.as_view(), name="ping"),
+    path("site-settings/", PublicSettingsView.as_view(), name="site-settings"),
+    path("admin/settings/", AdminSettingsView.as_view(), name="admin-settings"),
     # Upload request endpoints (company + admin)
     path("upload-requests/", UploadRequestListCreateView.as_view(), name="upload-request-list-create"),
     path("upload-requests/<int:request_id>/", UploadRequestDetailView.as_view(), name="upload-request-detail"),

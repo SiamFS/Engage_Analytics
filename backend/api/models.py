@@ -119,10 +119,8 @@ class ViewerProfile(models.Model):
     def __str__(self):
         return f"Profile for {self.user.email}"
 
-    def calculate_points_value(self):
-        return self.points * ViewerProfile.POINTS_VALUE_RATE
-
-    POINTS_VALUE_RATE = 10  # BDT per point
+    def calculate_points_value(self, point_value):
+        return self.points * point_value
 
 
 class Video(models.Model):
@@ -775,3 +773,43 @@ class UploadRequestStatusLog(models.Model):
 
     def __str__(self):
         return f"StatusLog: {self.from_status or 'None'} -> {self.to_status} (Request #{self.upload_request_id})"
+
+
+def number_setting(default, low, high):
+    return models.PositiveIntegerField(
+        default=default, validators=[MinValueValidator(low), MaxValueValidator(high)]
+    )
+
+
+class SiteSettings(models.Model):
+    recording_points = number_setting(5, 0, 100)
+    survey_points = number_setting(3, 0, 100)
+    point_value = number_setting(10, 0, 1000)
+    recording_enabled = models.BooleanField(default=True)
+    require_full_watch = models.BooleanField(default=True)
+    survey_enabled = models.BooleanField(default=True)
+    max_devices = number_setting(5, 1, 20)
+    frames_per_second = number_setting(1, 1, 3)
+    max_frames = number_setting(600, 60, 1800)
+    min_confidence = number_setting(40, 20, 80)
+    notification_days = number_setting(90, 7, 365)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
+    class Meta:
+        db_table = "site_settings"
+        verbose_name = "Site Settings"
+        verbose_name_plural = "Site Settings"
+
+    def __str__(self):
+        return "Site settings"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def load(cls):
+        return cls.objects.get_or_create(pk=1)[0]

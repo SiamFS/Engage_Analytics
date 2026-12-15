@@ -20,6 +20,7 @@ import {
   FileUp,
   BarChart4,
   Users,
+  Settings,
 } from 'lucide-react';
 
 const notificationItem = { path: '/dashboard/notifications', name: 'Notifications', icon: <Bell size={20} /> };
@@ -41,6 +42,7 @@ const getNavItems = (role) => {
       { path: '/dashboard/points', name: 'Points', icon: <Award size={20} /> },
       { path: '/dashboard/survey', name: 'Survey Management', icon: <ClipboardList size={20} /> },
       analyticsItem,
+      { path: '/dashboard/settings', name: 'Settings', icon: <Settings size={20} /> },
     );
   } else if (role === 'company') {
     baseItems.push(

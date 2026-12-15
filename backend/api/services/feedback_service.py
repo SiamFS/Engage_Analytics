@@ -7,14 +7,13 @@ from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from api.models import FeedbackResponse, SurveyQuestion, User, Video
+from api.models import FeedbackResponse, SiteSettings, SurveyQuestion, User, Video
 from api.services.notification_service import NotificationService
 from api.services.points_service import PointsService
 
 logger = logging.getLogger(__name__)
 
 MAX_TEXT_LENGTH = 2000
-FEEDBACK_POINTS = 3
 RATING_TYPES = ("star_rating", "emoji_rating")
 
 
@@ -32,11 +31,15 @@ class FeedbackService:
 
     @classmethod
     def can_submit(cls, user: User, video: Video) -> bool:
-        return video.is_viewable_by(user) and not cls.has_submitted_feedback(user, video)
+        return (
+            video.is_viewable_by(user)
+            and not cls.has_submitted_feedback(user, video)
+            and SiteSettings.load().survey_enabled
+        )
 
     @staticmethod
     def points_for(user: User, video: Video) -> int:
-        return 0 if video.uploader_id == user.pk else FEEDBACK_POINTS
+        return 0 if video.uploader_id == user.pk else SiteSettings.load().survey_points
 
     @staticmethod
     def counted_responses():

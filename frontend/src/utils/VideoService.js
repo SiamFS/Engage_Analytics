@@ -85,6 +85,11 @@ class VideoService {
     }
   }
 
+  static async getMyVideos() {
+    const videos = await ApiService.get('user/videos/');
+    return Array.isArray(videos) ? videos : [];
+  }
+
   static async _fetchAllFeedPages() {
     const videos = new Map();
     for (let page = 0; page < MAX_FEED_PAGES; page += 1) {

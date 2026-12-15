@@ -4,13 +4,13 @@ from datetime import timedelta
 from functools import lru_cache
 from typing import Dict, Iterator, List, Optional, Tuple
 
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
 from api.models import (
     WebcamRecording,
     EmotionFrame,
+    SiteSettings,
     VideoEmotionSummary,
     AnalysisRunLog,
     EMOTION_CLASSES,
@@ -23,7 +23,6 @@ logger = logging.getLogger(__name__)
 
 MAX_FRAMES = 600
 MAX_ATTEMPTS = 3
-MIN_CONFIDENCE = 0.4
 FACE_MARGIN = 0.2
 FULL_RANGE, CLOSE_RANGE = 1, 0
 FACE_MODELS = ((FULL_RANGE, 0.5), (CLOSE_RANGE, 0.75))
@@ -151,8 +150,8 @@ class EmotionAnalysisService:
             raise ValueError("Recording blob is empty or missing")
 
         try:
-            frame_rate = int(getattr(settings, "ANALYSIS_FRAME_RATE", 1) or 1)
-            faces = cls._extract_faces(video_path, frame_rate)
+            options = SiteSettings.load()
+            faces = cls._extract_faces(video_path, options.frames_per_second, options.max_frames)
             frames = cls._build_frames(recording, faces)
             with transaction.atomic():
                 EmotionFrame.objects.filter(recording=recording).delete()
@@ -201,7 +200,9 @@ class EmotionAnalysisService:
         return StorageService.download_blob_to_tempfile(recording.recording_url)
 
     @staticmethod
-    def _read_frames(video_path: str, frame_rate: int) -> Iterator[Tuple[float, object]]:
+    def _read_frames(
+        video_path: str, frame_rate: int, max_frames: int = MAX_FRAMES
+    ) -> Iterator[Tuple[float, object]]:
         import cv2
 
         cap = cv2.VideoCapture(video_path)
@@ -211,7 +212,6 @@ class EmotionAnalysisService:
 
             reported_fps = cap.get(cv2.CAP_PROP_FPS) or 0
             fallback_fps = reported_fps if 0 < reported_fps <= 240 else 30
-            max_frames = int(getattr(settings, "ANALYSIS_MAX_FRAMES", MAX_FRAMES) or MAX_FRAMES)
             index = 0
             kept = 0
             while kept < max_frames and cap.grab():
@@ -232,14 +232,14 @@ class EmotionAnalysisService:
 
     @classmethod
     def _extract_faces(
-        cls, video_path: str, frame_rate: int
+        cls, video_path: str, frame_rate: int, max_frames: int = MAX_FRAMES
     ) -> List[Tuple[float, "PIL.Image.Image"]]:
         import cv2
         from PIL import Image
 
         results = []
         previous = None
-        for seconds, frame in cls._read_frames(video_path, frame_rate):
+        for seconds, frame in cls._read_frames(video_path, frame_rate, max_frames):
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             face = cls._choose_face(cls._find_faces(rgb), previous)
             if face is None:
@@ -358,8 +358,9 @@ class EmotionAnalysisService:
 
     @classmethod
     def _aggregate_video(cls, video_id: int) -> None:
+        min_confidence = SiteSettings.load().min_confidence / 100
         rows = list(
-            EmotionFrame.objects.filter(video_id=video_id, confidence__gte=MIN_CONFIDENCE).values(
+            EmotionFrame.objects.filter(video_id=video_id, confidence__gte=min_confidence).values(
                 "t_seconds", "recording", "viewer", *EMOTION_CLASSES
             )
         )

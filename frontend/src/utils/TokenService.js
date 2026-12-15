@@ -9,8 +9,6 @@ const TokenService = {
   sessionDuration: 7 * 24 * 60 * 60 * 1000, // 7 days
   tokenRateLimitMs: 1000, //1sec
 
-  maxDevices: 5,
-
   _storage: {
     getItem(key) {
       try {

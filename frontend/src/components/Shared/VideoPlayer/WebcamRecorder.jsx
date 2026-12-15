@@ -67,6 +67,7 @@ const WebcamRecorder = forwardRef(({
   onError,
   showControls,
   onFaceBlockedChange,
+  onRecordingAdChange,
   onUploadFlowDone,
 }, ref) => {
   const navigate = useNavigate();
@@ -319,6 +320,13 @@ const WebcamRecorder = forwardRef(({
       preview.srcObject = null;
     };
   }, [stream, pipVisible, faceGate, addToast]);
+
+  const isRecordingAd = Boolean(stream) && !hasExistingRecording;
+
+  useEffect(() => {
+    onRecordingAdChange?.(isRecordingAd);
+    return () => onRecordingAdChange?.(false);
+  }, [isRecordingAd, onRecordingAdChange]);
 
   const shouldRecord = Boolean(stream) && isVideoPlaying && !isFaceBlocked && !hasExistingRecording;
 
@@ -708,6 +716,7 @@ WebcamRecorder.propTypes = {
   onError: PropTypes.func,
   showControls: PropTypes.bool,
   onFaceBlockedChange: PropTypes.func,
+  onRecordingAdChange: PropTypes.func,
   onUploadFlowDone: PropTypes.func,
 };
 

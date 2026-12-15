@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 AUTH_REQUIRED_MESSAGE = "Authentication required"
 
 from api.models import (
+    SiteSettings,
     ViewerProfile,
     Video,
     VideoView,
@@ -139,6 +140,20 @@ class VideoFeedView(generics.ListAPIView):
         offset = safe_int_param(self.request, "offset", 0, 0)
         return CacheService.cached_feed(
             limit, offset, lambda: Video._public_available_qs().order_by("-upload_date", "-id")
+        )
+
+
+class MyVideosView(generics.ListAPIView):
+    serializer_class = VideoFeedSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        limit = safe_int_param(self.request, "limit", 200, 1, 200)
+        offset = safe_int_param(self.request, "offset", 0, 0)
+        return (
+            Video.objects.select_related("uploader")
+            .filter(uploader=self.request.user, upload_status="completed")
+            .order_by("-upload_date", "-id")[offset:offset + limit]
         )
 
 
@@ -517,6 +532,10 @@ class WebcamUploadView(generics.CreateAPIView):
         if not video.is_viewable_by(request.user):
             return Response(
                 {"error": "This video is not available."}, status=status.HTTP_403_FORBIDDEN
+            )
+        if not SiteSettings.load().recording_enabled:
+            return Response(
+                {"error": "Webcam recording is turned off."}, status=status.HTTP_403_FORBIDDEN
             )
 
         filename_serializer = FilenameSerializer(data=request.data)
@@ -959,9 +978,10 @@ class UserDeviceView(APIView):
             existing["name"] = device_name
             existing["lastActive"] = now
         else:
-            if request.user.role != 'admin' and len([d for d in devices if d.get("id")]) >= 5:
+            max_devices = SiteSettings.load().max_devices
+            if request.user.role != 'admin' and len([d for d in devices if d.get("id")]) >= max_devices:
                 return Response(
-                    {"error": "Maximum device limit reached (5). Please remove a device first.", "code": "MAX_DEVICES_REACHED"},
+                    {"error": f"Maximum device limit reached ({max_devices}). Please remove a device first.", "code": "MAX_DEVICES_REACHED"},
                     status=status.HTTP_403_FORBIDDEN,
                 )
             devices.append({"id": device_id, "name": device_name, "lastActive": now})

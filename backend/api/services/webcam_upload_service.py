@@ -4,7 +4,7 @@ from typing import Optional
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from api.models import User, Video, WebcamRecording
+from api.models import SiteSettings, User, Video, WebcamRecording
 from api.services.notification_service import NotificationService
 from api.services.points_service import PointsService
 from api.services.storage_service import Result, StorageService, storage_errors_to_503
@@ -131,7 +131,7 @@ class WebcamUploadService:
             message=f"Your webcam recording for \"{recording.video.title}\" has been uploaded and will be analyzed.",
             data={"recording_id": recording.pk, "video_id": recording.video_id},
         )
-        if not pays:
-            return 0
-        _, points = PointsService.award_points_for_webcam_upload(user)
+        points = SiteSettings.load().recording_points if pays else 0
+        if points:
+            PointsService.award_points_for_webcam_upload(user, points)
         return points

@@ -305,7 +305,7 @@ const formatLastActive = (dateString) => {
   }
 };
 
-const MAX_DISPLAY_DEVICES = 5;
+const MAX_DISPLAY_DEVICES = 20;
 
 const DeviceManager = () => {
   const { user } = useContext(AuthContext);
