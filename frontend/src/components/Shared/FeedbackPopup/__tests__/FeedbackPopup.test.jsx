@@ -45,7 +45,7 @@ describe('FeedbackPopup', () => {
     expect(screen.getByText('Skip')).toBeTruthy();
     expect(screen.getByText(/Earn 3 points/)).toBeTruthy();
     rerender(<FeedbackPopup videoId={9} points={0} onClose={onClose} />);
-    expect(screen.getByText(/earns 0 points/)).toBeTruthy();
+    expect(screen.getByText('Rating this ad earns 0 points.')).toBeTruthy();
   });
 
   it('does not promise points that were not paid', async () => {

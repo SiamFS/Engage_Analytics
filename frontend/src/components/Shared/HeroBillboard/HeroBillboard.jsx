@@ -11,19 +11,21 @@ const HeroBillboard = ({ videos }) => {
   const [autoplay, setAutoplay] = useState(true);
   const navigate = useNavigate();
 
-  if (!videos || !videos.length) return null;
-
-  const currentVideo = videos[currentIndex];
+  const videoCount = videos?.length ?? 0;
 
   useEffect(() => {
     let timer;
-    if (autoplay && videos.length > 1) {
-      timer = setInterval(() => setCurrentIndex((prev) => (prev + 1) % videos.length), 5000);
+    if (autoplay && videoCount > 1) {
+      timer = setInterval(() => setCurrentIndex((prev) => (prev + 1) % videoCount), 5000);
     }
     return () => { if (timer) clearInterval(timer); };
-  }, [autoplay, videos.length]);
+  }, [autoplay, videoCount]);
 
   useEffect(() => { if (showVideo) setAutoplay(false); }, [showVideo]);
+
+  if (!videoCount) return null;
+
+  const currentVideo = videos[currentIndex % videoCount];
 
   const getThumbnailUrl = () => currentVideo.thumbnail_url || getPlaceholderImage(1200, 600, currentVideo.title || 'Featured Video');
 

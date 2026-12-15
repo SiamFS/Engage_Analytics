@@ -200,28 +200,6 @@ class VideoService {
   }
 
   /**
-   * Get videos uploaded by a specific user
-   * @param {string} userEmail - Email of the user
-   * @returns {Array} User's videos
-   */
-  static async getMyVideos(userEmail) {
-    if (!userEmail) {
-      console.error("getMyVideos requires a userEmail.");
-      throw new Error("User email is required.");
-    }
-
-    try {
-      console.log(`Fetching videos for user: ${userEmail}`);
-      const response = await ApiService.get(`user-videos/${userEmail}/`);
-      console.log(`Fetched ${response?.length || 0} videos for user: ${userEmail}`);
-      return Array.isArray(response) ? response : [];
-    } catch (error) {
-      console.error(`Error fetching videos for user ${userEmail}:`, error);
-      throw error;
-    }
-  }
-
-  /**
    * Get videos by category
    * @param {string} category - Category to filter by
    * @returns {Array} Videos in the category

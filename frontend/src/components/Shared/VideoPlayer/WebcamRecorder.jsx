@@ -9,6 +9,7 @@ import { useToast } from '../../../utils/ToastService';
 import { FaceGate } from '../../../utils/faceGate';
 import { RecordingSession } from '../../../utils/recordingSession';
 import { uploadSegments } from '../../../utils/recordingUpload';
+import { useSiteSettings } from '../../../utils/siteSettings';
 
 const STORAGE_KEY = 'wc_recording_indicator_visible';
 const CONSENT_KEY = 'wc_webcam_consent';
@@ -71,6 +72,7 @@ const WebcamRecorder = forwardRef(({
   onUploadFlowDone,
 }, ref) => {
   const navigate = useNavigate();
+  const hasReward = useSiteSettings().recording_points > 0;
   const { toasts, addToast, dismissToast, clearToasts } = useToast();
   const [webcamPermission, setWebcamPermission] = useState('pending'); 
   const [showPermissionModal, setShowPermissionModal] = useState(false);
@@ -275,7 +277,7 @@ const WebcamRecorder = forwardRef(({
       if (!isCurrent || !recordings.some((r) => r.upload_status === 'completed')) return;
       session.discard();
       setHasExistingRecording(true);
-      addToast('You already earned your reward for this ad', 'info', 4000);
+      addToast('You already recorded this ad', 'info', 4000);
     });
     return () => {
       isCurrent = false;
@@ -297,7 +299,7 @@ const WebcamRecorder = forwardRef(({
     tracker.init().then((isReady) => {
       if (!isCurrent) return;
       if (!isReady) {
-        addToast('Face verification unavailable — rewards still active', 'info', 4000);
+        addToast('Face verification unavailable — recording still works', 'info', 4000);
         return;
       }
       faceGate.start();
@@ -484,7 +486,7 @@ const WebcamRecorder = forwardRef(({
         >
           <p className="text-gray-300 text-xs text-center">
             <CameraOff size={12} className="inline mr-1" />
-            Webcam off — enable camera access to get your rewards
+            Webcam off — enable camera access to {hasReward ? 'get your rewards' : 'record your reactions'}
           </p>
         </button>
       )}
@@ -544,7 +546,7 @@ const WebcamRecorder = forwardRef(({
                 <h3 className="text-xl font-semibold text-white mb-2">Upload Failed</h3>
                 <p className="text-gray-400 mb-2 text-center">{uploadError}</p>
                 <p className="text-gray-500 mb-6 text-sm text-center">
-                  Press Retry to keep your recording and earn your reward.
+                  Press Retry to keep your recording{hasReward && ' and earn your reward'}.
                 </p>
                 <div className="flex gap-3">
                   <Button
@@ -608,12 +610,14 @@ const WebcamRecorder = forwardRef(({
           <div className="flex flex-col items-center">
             <Camera size={48} className="text-brand-400 mb-4" />
             <p className="mb-4 text-center">
-              Enable your webcam to earn rewards while watching. Your reactions help creators 
-              understand what works.
+              Enable your webcam to {hasReward ? 'earn rewards' : 'record your reactions'} while watching.
+              Your reactions help creators understand what works.
             </p>
-            <Alert color="warning" className="mb-4 w-full">
-              <p>Without your webcam, you won&apos;t earn any rewards during playback.</p>
-            </Alert>
+            {hasReward && (
+              <Alert color="warning" className="mb-4 w-full">
+                <p>Without your webcam, you won&apos;t earn any rewards during playback.</p>
+              </Alert>
+            )}
             {cameraError && <p className="text-red-400 text-sm text-center">{cameraError}</p>}
           </div>
         </Modal.Body>
