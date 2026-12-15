@@ -16,7 +16,7 @@ from api.models import (
     CompanyProfile,
     ViewerProfile,
 )
-from api.services import EmotionAnalysisService
+from api.services import EmotionAnalysisService, StorageService
 
 
 @pytest.fixture(autouse=True)
@@ -215,7 +215,8 @@ class TestEmotionEndpoints:
             "webcam-upload-complete",
             kwargs={"video_id": company_video.id, "recording_id": recording.id},
         )
-        resp = api_client.patch(url, {}, format="json")
+        with patch.object(StorageService, "object_size", return_value=1000):
+            resp = api_client.patch(url, {}, format="json")
         assert resp.status_code == status.HTTP_200_OK
         recording.refresh_from_db()
         assert recording.upload_status == "completed"

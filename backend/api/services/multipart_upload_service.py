@@ -1,6 +1,5 @@
 import logging
-from functools import wraps
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
@@ -9,7 +8,7 @@ from django.shortcuts import get_object_or_404
 
 from api.models import Video
 from api.services.cache_service import CacheService
-from api.services.storage_service import StorageService
+from api.services.storage_service import Result, StorageService, error_code, storage_errors_to_503
 
 logger = logging.getLogger(__name__)
 
@@ -17,31 +16,6 @@ PART_SIZE = 10 * 1024 * 1024
 MAX_VIDEO_SIZE = 100 * 1024 * 1024
 MAX_PARTS_PER_REQUEST = 10
 ALLOWED_VIDEO_TYPES = ("video/mp4", "video/webm")
-
-Result = Tuple[int, Dict]
-
-
-def _error_code(exc: ClientError) -> str:
-    return str(exc.response.get("Error", {}).get("Code", ""))
-
-
-def _storage_errors_to_503(func):
-    @wraps(func)
-    def wrapper(*args, **kwargs) -> Result:
-        try:
-            return func(*args, **kwargs)
-        except ClientError as exc:
-            logger.error("Storage refused %s: %s", func.__name__, _error_code(exc))
-            if _error_code(exc) in ("AccessDenied", "403"):
-                return 503, {
-                    "error": "Storage refused the upload. The storage limit may have been reached."
-                }
-            return 503, {"error": "Storage is temporarily unavailable. Please try again."}
-        except (BotoCoreError, RuntimeError) as exc:
-            logger.error("Storage failed during %s: %s", func.__name__, type(exc).__name__)
-            return 503, {"error": "Storage is temporarily unavailable. Please try again."}
-
-    return wrapper
 
 
 class MultipartUploadService:
@@ -81,21 +55,11 @@ class MultipartUploadService:
                 **cls._target(video), UploadId=video.multipart_upload_id
             )
         except ClientError as exc:
-            if _error_code(exc) != "NoSuchUpload":
+            if error_code(exc) != "NoSuchUpload":
                 raise
 
     @classmethod
-    def _object_size(cls, video: Video) -> Optional[int]:
-        try:
-            head = StorageService.get_client().head_object(**cls._target(video))
-        except ClientError as exc:
-            if _error_code(exc) in ("404", "NoSuchKey", "NotFound"):
-                return None
-            raise
-        return head["ContentLength"]
-
-    @classmethod
-    @_storage_errors_to_503
+    @storage_errors_to_503
     @transaction.atomic
     def start(cls, video_id: int, size: int, content_type: str) -> Result:
         video = cls._locked(video_id)
@@ -109,7 +73,7 @@ class MultipartUploadService:
         return 200, {"part_size": PART_SIZE, "part_count": len(cls._part_sizes(size))}
 
     @classmethod
-    @_storage_errors_to_503
+    @storage_errors_to_503
     def part_urls(cls, video: Video, numbers: List[int]) -> Result:
         if not video.multipart_upload_id:
             return 409, {"error": "The upload has not been started.", "restart": True}
@@ -152,7 +116,7 @@ class MultipartUploadService:
         return []
 
     @classmethod
-    @_storage_errors_to_503
+    @storage_errors_to_503
     def complete(cls, video_id: int) -> Result:
         with transaction.atomic():
             result = cls._complete_locked(cls._locked(video_id))
@@ -170,13 +134,13 @@ class MultipartUploadService:
             try:
                 missing = cls._join_parts(video)
             except ClientError as exc:
-                if _error_code(exc) != "NoSuchUpload":
+                if error_code(exc) != "NoSuchUpload":
                     raise
                 missing = []
             if missing:
                 return 409, {"error": "Some parts have not arrived yet.", "missing": missing}
 
-        size = cls._object_size(video)
+        size = StorageService.object_size(video.video_url)
         if not size or (video.upload_size and size != video.upload_size):
             cls._save_session(video, "", video.upload_size)
             return 409, {"error": "The video file did not arrive. Please upload it again.", "restart": True}
@@ -190,7 +154,7 @@ class MultipartUploadService:
         return done
 
     @classmethod
-    @_storage_errors_to_503
+    @storage_errors_to_503
     @transaction.atomic
     def abort(cls, video_id: int) -> Result:
         video = cls._locked(video_id)

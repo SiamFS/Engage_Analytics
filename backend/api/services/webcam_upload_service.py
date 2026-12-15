@@ -1,12 +1,17 @@
 import logging
 import io
-from typing import Optional, Tuple
+from typing import Optional
+from django.db import transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from api.models import User, Video, WebcamRecording
-from api.services.storage_service import StorageService
 from api.services.notification_service import NotificationService
+from api.services.points_service import PointsService
+from api.services.storage_service import Result, StorageService, storage_errors_to_503
 
 logger = logging.getLogger(__name__)
+
+MAX_RECORDING_SIZE = 200 * 1024 * 1024
 
 class WebcamUploadService:
     """Service layer for handling webcam recording upload operations."""
@@ -83,33 +88,50 @@ class WebcamUploadService:
         finally:
             cap.release()
 
-    @staticmethod
-    def mark_upload_complete(recording_id: int, user: User, video_id: int) -> Optional[WebcamRecording]:
-        """Marks a webcam recording's blob upload as completed (sets upload_status)."""
-        from django.db import transaction
+    @classmethod
+    @storage_errors_to_503
+    def mark_upload_complete(
+        cls, recording_id: int, user: User, video_id: int, time_map: Optional[list] = None
+    ) -> Result:
+        """Confirms the file is in storage, then completes the recording and pays once per ad."""
+        recording = get_object_or_404(
+            WebcamRecording.objects.select_related("video"),
+            id=recording_id, recorder=user, video_id=video_id,
+        )
+        if recording.upload_status != "completed":
+            size = StorageService.object_size(recording.recording_url)
+            if not size:
+                return 409, {"error": "The recording did not arrive. Please upload it again."}
+            if size > MAX_RECORDING_SIZE:
+                return 400, {"error": "The recording is too large."}
 
-        try:
-            with transaction.atomic():
-                recording = (
-                    WebcamRecording.objects.select_for_update()
-                    .get(id=recording_id, recorder=user, video_id=video_id)
-                )
-                recording.upload_status = "completed"
-                recording.upload_completed_at = timezone.now()
-                if not recording.points_awarded:
-                    from api.services import PointsService
-                    PointsService.award_points_for_webcam_upload(user)
-                    recording.points_awarded = True
-                recording.save(update_fields=["upload_status", "upload_completed_at", "points_awarded"])
-        except WebcamRecording.DoesNotExist:
-            return None
+        points = cls._complete_once(recording, user, time_map or [])
+        return 200, {"status": "completed", "upload_status": "completed", "points_awarded": points}
+
+    @staticmethod
+    @transaction.atomic
+    def _complete_once(recording: WebcamRecording, user: User, time_map: list) -> int:
+        User.objects.select_for_update().get(pk=user.pk)
+        recordings = WebcamRecording.objects.filter(recorder=user, video=recording.video)
+        is_paid = recordings.filter(points_awarded=True).exists()
+        pays = not is_paid and recording.video.uploader_id != user.pk
+        changed = recordings.filter(pk=recording.pk).exclude(upload_status="completed").update(
+            upload_status="completed",
+            upload_completed_at=timezone.now(),
+            time_map=time_map,
+            points_awarded=pays,
+        )
+        if not changed:
+            return 0
 
         NotificationService.create_notification(
             recipient=user,
             notification_type="webcam_upload_complete",
             title="Recording uploaded successfully",
             message=f"Your webcam recording for \"{recording.video.title}\" has been uploaded and will be analyzed.",
-            data={"recording_id": recording_id, "video_id": recording.video_id},
+            data={"recording_id": recording.pk, "video_id": recording.video_id},
         )
-
-        return recording
+        if not pays:
+            return 0
+        _, points = PointsService.award_points_for_webcam_upload(user)
+        return points

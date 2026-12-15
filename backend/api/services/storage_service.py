@@ -2,10 +2,11 @@ import logging
 import os
 import tempfile
 import uuid
-from functools import lru_cache
-from typing import Optional, Tuple
+from functools import lru_cache, wraps
+from typing import Dict, Optional, Tuple
 from urllib.parse import quote, unquote, urlparse
 
+from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from django.core.cache import cache
 
@@ -14,6 +15,31 @@ from api.services.cache_service import make_cache_key
 logger = logging.getLogger(__name__)
 
 VIEW_URL_REUSE_SECONDS = 3600
+
+Result = Tuple[int, Dict]
+
+
+def error_code(exc: ClientError) -> str:
+    return str(exc.response.get("Error", {}).get("Code", ""))
+
+
+def storage_errors_to_503(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs) -> Result:
+        try:
+            return func(*args, **kwargs)
+        except ClientError as exc:
+            logger.error("Storage refused %s: %s", func.__name__, error_code(exc))
+            if error_code(exc) in ("AccessDenied", "403"):
+                return 503, {
+                    "error": "Storage refused the upload. The storage limit may have been reached."
+                }
+            return 503, {"error": "Storage is temporarily unavailable. Please try again."}
+        except (BotoCoreError, RuntimeError) as exc:
+            logger.error("Storage failed during %s: %s", func.__name__, type(exc).__name__)
+            return 503, {"error": "Storage is temporarily unavailable. Please try again."}
+
+    return wrapper
 
 
 @lru_cache(maxsize=4)
@@ -159,6 +185,19 @@ class StorageService:
         if len(parts) < 2:
             return None
         return parts[0], unquote("/".join(parts[1:]))
+
+    @classmethod
+    def object_size(cls, object_url: Optional[str]) -> Optional[int]:
+        parsed = cls.parse_object_url(object_url)
+        if not parsed:
+            raise RuntimeError("File is not in the configured storage")
+        try:
+            head = cls.get_client().head_object(Bucket=parsed[0], Key=parsed[1])
+        except ClientError as exc:
+            if error_code(exc) in ("404", "NoSuchKey", "NotFound"):
+                return None
+            raise
+        return head["ContentLength"]
 
     @classmethod
     def delete_blob_from_url(cls, blob_url: str) -> bool:

@@ -1,4 +1,6 @@
 import uuid
+from math import isfinite
+
 from django.conf import settings
 
 from rest_framework import serializers
@@ -456,6 +458,24 @@ class AnalysisRunLogSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class RecordingCompleteSerializer(serializers.Serializer):
+    time_map = serializers.ListField(
+        child=serializers.ListField(
+            child=serializers.FloatField(min_value=0, max_value=86400), min_length=2, max_length=2
+        ),
+        max_length=500,
+        required=False,
+        default=list,
+    )
+
+    def validate_time_map(self, value):
+        if not all(isfinite(number) for pair in value for number in pair):
+            raise serializers.ValidationError("Times must be real numbers.")
+        if value != sorted(value, key=lambda pair: pair[0]):
+            raise serializers.ValidationError("Recording times must go up.")
+        return value
+
+
 class SurveyQuestionSerializer(serializers.ModelSerializer):
     class Meta:
         model = SurveyQuestion
@@ -472,6 +492,20 @@ class SurveyQuestionSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate(self, attrs):
+        kind = attrs.get("question_type", getattr(self.instance, "question_type", None))
+        options = attrs.get("options", getattr(self.instance, "options", []))
+        if kind in ("multiple_choice", "checkbox"):
+            is_list = isinstance(options, list) and options
+            if not is_list or not all(isinstance(o, str) and o.strip() for o in options):
+                raise serializers.ValidationError({"options": "Add at least one option."})
+        return attrs
+
+
+class QuestionOrderSerializer(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1)
+    order = serializers.IntegerField(min_value=0, max_value=100000)
 
 
 class FeedbackResponseSerializer(serializers.ModelSerializer):
@@ -499,10 +533,17 @@ class FeedbackResponseSerializer(serializers.ModelSerializer):
     def get_video_title(self, obj):
         return obj.video.title if obj.video else None
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        viewer = getattr(self.context.get("request"), "user", None)
+        if instance.is_anonymous and getattr(viewer, "pk", None) != instance.user_id:
+            data["user"] = None
+        return data
+
 
 class FeedbackSubmitSerializer(serializers.Serializer):
-    video = serializers.IntegerField(required=False, allow_null=True)
-    responses = serializers.JSONField(default=dict)
+    video = serializers.IntegerField(min_value=1)
+    responses = serializers.DictField()
     rating = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=5)
     is_anonymous = serializers.BooleanField(default=False)
     is_bug_report = serializers.BooleanField(default=False)

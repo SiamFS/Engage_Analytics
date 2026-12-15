@@ -34,6 +34,7 @@ from api.models import (
 )
 from api.serializers import (
     FilenameSerializer,
+    RecordingCompleteSerializer,
     OnboardingSerializer,
     VideoSerializer,
     VideoFeedSerializer,
@@ -511,6 +512,10 @@ class WebcamUploadView(generics.CreateAPIView):
     def create(self, request, *args, **kwargs):
         video_id = kwargs.get("video_id")
         video = get_object_or_404(Video, id=video_id)
+        if not video.is_viewable_by(request.user):
+            return Response(
+                {"error": "This video is not available."}, status=status.HTTP_403_FORBIDDEN
+            )
 
         filename_serializer = FilenameSerializer(data=request.data)
         filename_serializer.is_valid(raise_exception=True)
@@ -690,26 +695,15 @@ def _frame_to_dict(frame):
 
 class WebcamUploadCompleteView(generics.GenericAPIView):
     permission_classes = [IsAuthenticated]
+    serializer_class = RecordingCompleteSerializer
 
     def patch(self, request, video_id, recording_id):
-        try:
-            Video.objects.get(id=video_id)
-        except Video.DoesNotExist:
-            return Response(
-                {"error": "Video not found"}, status=status.HTTP_404_NOT_FOUND
-            )
-
-        recording = WebcamUploadService.mark_upload_complete(
-            recording_id, request.user, video_id
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        code, body = WebcamUploadService.mark_upload_complete(
+            recording_id, request.user, video_id, serializer.validated_data["time_map"]
         )
-        if not recording:
-            return Response(
-                {"error": "Recording not found"}, status=status.HTTP_404_NOT_FOUND
-            )
-
-        return Response(
-            {"status": "completed", "upload_status": recording.upload_status}
-        )
+        return Response(body, status=code)
 
 
 class RunEmotionAnalysisView(generics.GenericAPIView):
