@@ -36,7 +36,7 @@ StarRating.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
-const FeedbackPopup = ({ videoId, points = 0, onClose, onComplete }) => {
+const FeedbackPopup = ({ videoId, points = 0, recordingPoints = 0, onClose, onComplete }) => {
   const [visible, setVisible] = useState(true);
   const [active, setActive] = useState(false);
   const [step, setStep] = useState('prompt');
@@ -159,6 +159,11 @@ const FeedbackPopup = ({ videoId, points = 0, onClose, onComplete }) => {
                 </div>
               ) : step === 'prompt' ? (
                 <div className="text-center py-4">
+                  {recordingPoints > 0 && (
+                    <p className="text-green-400 text-sm font-medium mb-4">
+                      Recording saved. You earned {recordingPoints} points!
+                    </p>
+                  )}
                   <div className="mx-auto w-14 h-14 rounded-full bg-brand-500/20 flex items-center justify-center mb-4">
                     <ThumbsUp size={28} className="text-brand-400" />
                   </div>
@@ -323,6 +328,7 @@ const FeedbackPopup = ({ videoId, points = 0, onClose, onComplete }) => {
 FeedbackPopup.propTypes = {
   videoId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
   points: PropTypes.number,
+  recordingPoints: PropTypes.number,
   onClose: PropTypes.func.isRequired,
   onComplete: PropTypes.func,
 };
