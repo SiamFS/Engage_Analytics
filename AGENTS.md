@@ -273,13 +273,12 @@ Frontend:
 - All pages except home and sign-in use `lazyPage` in `Routes.jsx`. `React.lazy` + `Suspense` also used in: `Home.jsx` (LoggedInView / NotLoggedInView), `Video.jsx` (AdCard), `Dashboard.jsx` (AdminDashboard).
 
 ## Upload feedback UI (WebcamRecorder)
-- Upload overlay shows three states: **progress** (animated bar + percentage), **success** (green checkmark + points + "Continue" button), **error** (red icon + error message + "Continue" + "Retry" buttons).
-- `uploadComplete` state keeps overlay visible after upload succeeds (instead of dismissing it).
-- Error state also keeps overlay visible until "Continue" or "Retry".
-- "Continue" closes the overlay and calls `onUploadFlowDone`, which opens the survey when
+- Upload overlay shows two states: **progress** (animated bar + percentage) and **error** (red icon + error message + "Continue" + "Retry" buttons).
+- After a successful upload the overlay closes by itself, a toast says what was earned and the survey opens.
+- Error state keeps overlay visible until "Continue" or "Retry".
+- Success (or "Continue" after an error) calls `onUploadFlowDone(points)`, which opens the survey when
   `GET /api/feedback/pending/?video=<id>` answers `can_submit: true`. It opens for every unanswered ad. The uploader can answer for their own
   ad, but earns 0 points and is left out of survey analytics.
-- `CheckCircle` icon imported from lucide-react for success display.
 - `pendingSegmentsRef` stores the recorded parts so they can be retried on failure.
 - Error overlay shows the actual `error.message` from the catch block (not a generic message).
 - Retry continues where it stopped: saved parts and uploaded files are not sent again.

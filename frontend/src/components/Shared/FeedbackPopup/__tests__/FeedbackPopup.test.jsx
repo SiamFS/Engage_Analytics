@@ -48,6 +48,13 @@ describe('FeedbackPopup', () => {
     expect(screen.getByText('Rating this ad earns 0 points.')).toBeTruthy();
   });
 
+  it('says what the recording earned', () => {
+    const { rerender } = render(<FeedbackPopup videoId={9} points={3} recordingPoints={5} onClose={vi.fn()} />);
+    expect(screen.getByText('Recording saved. You earned 5 points!')).toBeTruthy();
+    rerender(<FeedbackPopup videoId={9} points={3} onClose={vi.fn()} />);
+    expect(screen.queryByText(/Recording saved/)).toBeNull();
+  });
+
   it('does not promise points that were not paid', async () => {
     FeedbackService.submitFeedback.mockResolvedValue({ points_awarded: 0 });
     await open();

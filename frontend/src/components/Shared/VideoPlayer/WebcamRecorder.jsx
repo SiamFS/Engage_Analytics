@@ -1,7 +1,7 @@
 import { useRef, useState, useEffect, forwardRef, useImperativeHandle } from 'react';
 import PropTypes from 'prop-types';
 import { Modal, Button, Alert, Select } from 'flowbite-react';
-import { Camera, CameraOff, Info, RefreshCw, SwitchCamera, Eye, EyeOff, ArrowLeft, CheckCircle } from 'lucide-react';
+import { Camera, CameraOff, Info, RefreshCw, SwitchCamera, Eye, EyeOff, ArrowLeft } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import VideoService from '../../../utils/VideoService';
 import { FaceTracker } from '../../../utils/FaceTracker';
@@ -83,8 +83,6 @@ const WebcamRecorder = forwardRef(({
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
-  const [uploadComplete, setUploadComplete] = useState(false);
-  const [pointsEarned, setPointsEarned] = useState(0);
   const [videoDevices, setVideoDevices] = useState([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [showDeviceSelector, setShowDeviceSelector] = useState(false);
@@ -351,9 +349,11 @@ const WebcamRecorder = forwardRef(({
         onProgress: setUploadProgress,
       });
       pendingSegmentsRef.current = [];
-      setPointsEarned(points);
       setHasExistingRecording(true);
-      setUploadComplete(true);
+      setIsUploading(false);
+      clearToasts();
+      addToast(`Recording saved.${points > 0 ? ` You earned ${points} points!` : ''}`, 'success', 6000);
+      onUploadFlowDone?.(points);
     } catch (error) {
       console.error('Error uploading recording:', error);
       setUploadError(error.message || 'Failed to upload recording. Please try again.');
@@ -376,23 +376,20 @@ const WebcamRecorder = forwardRef(({
   const closeUploadOverlay = () => {
     pendingSegmentsRef.current = [];
     setIsUploading(false);
-    setUploadComplete(false);
     setUploadError(null);
     clearToasts();
     onUploadFlowDone?.();
   };
 
-  const isSending = isUploading && !uploadComplete;
-
   useEffect(() => {
-    if (!isSending) return undefined;
+    if (!isUploading) return undefined;
     const warn = (event) => {
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [isSending]);
+  }, [isUploading]);
 
   const toggleRecordingIndicator = () => {
     if (!pipVisible) {
@@ -515,30 +512,11 @@ const WebcamRecorder = forwardRef(({
         </div>
       )}
 
-      {/* Upload overlay — progress, success, error */}
+      {/* Upload overlay — progress, error */}
       {isUploading && (
         <div className="fixed inset-0 bg-black/80 flex flex-col items-center justify-center z-50">
           <div className="max-w-md w-full p-6 bg-gray-800 rounded-lg">
-            {uploadComplete ? (
-              <div className="flex flex-col items-center">
-                <div className="w-16 h-16 bg-green-900/40 rounded-full flex items-center justify-center mb-4">
-                  <CheckCircle className="text-green-400" size={36} />
-                </div>
-                <h3 className="text-xl font-semibold text-white mb-2">Upload Complete</h3>
-                <p className="text-gray-400 mb-6 text-center">
-                  Your webcam recording has been uploaded successfully.
-                  {pointsEarned > 0 && ` You earned ${pointsEarned} points!`}
-                </p>
-                <Button
-                  color="blue"
-                  onClick={closeUploadOverlay}
-                  className="min-w-[180px]"
-                >
-                  <ArrowLeft className="mr-2 h-4 w-4" />
-                  Continue
-                </Button>
-              </div>
-            ) : uploadError ? (
+            {uploadError ? (
               <div className="flex flex-col items-center">
                 <div className="w-16 h-16 bg-red-900/40 rounded-full flex items-center justify-center mb-4">
                   <CameraOff className="text-red-400" size={36} />
